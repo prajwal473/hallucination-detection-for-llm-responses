@@ -1,0 +1,218 @@
+{
+  "dataset": "halueval_qa",
+  "provider": "mock",
+  "model": "default",
+  "chosen_aggregation": "weighted_ensemble",
+  "chosen_detector_aggregations": {
+    "nli": "mean",
+    "llm_judge": "mean",
+    "self_consistency": "mean"
+  },
+  "chosen_ensemble_aggregation": "mean",
+  "total_examples": 20,
+  "dev_count": 6,
+  "test_count": 14,
+  "valid_test_count": 14,
+  "failed_test_count": 0,
+  "is_partial": false,
+  "max_llm_calls": null,
+  "total_llm_calls_used": 40,
+  "fingerprint": {
+    "dataset": "halueval_qa",
+    "seed": 42,
+    "max_examples": 20,
+    "split_dev_fraction": 0.3,
+    "provider": "mock",
+    "model": "default",
+    "use_fixtures": true,
+    "data_source": "fixture",
+    "verbalize_answers": true,
+    "config_hash": "647d89d44b0a"
+  },
+  "methods": {
+    "nli": {
+      "threshold": 0.05,
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6666666666666666,
+      "f1_ci": [
+        0.35294117647058826,
+        0.88
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5714285714285714,
+      "auroc_ci": [
+        0.5,
+        0.75
+      ],
+      "auprc": 0.5714285714285714,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "llm_judge": {
+      "threshold": 0.05,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "self_consistency": {
+      "threshold": 0.05,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "weighted_ensemble": {
+      "threshold": 0.05,
+      "precision": 1.0,
+      "recall": 0.14285714285714285,
+      "f1": 0.25,
+      "f1_ci": [
+        0.0,
+        0.6666666666666666
+      ],
+      "accuracy": 0.5714285714285714,
+      "auroc": 0.5714285714285714,
+      "auroc_ci": [
+        0.5,
+        0.75
+      ],
+      "auprc": 0.5714285714285714,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "logistic_calibrator": {
+      "threshold": 0.05,
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6666666666666666,
+      "f1_ci": [
+        0.35294117647058826,
+        0.88
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5714285714285714,
+      "auroc_ci": [
+        0.5,
+        0.75
+      ],
+      "auprc": 0.5714285714285714,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    }
+  },
+  "common_subset": {
+    "nli": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6666666666666666,
+      "f1_ci": [
+        0.35294117647058826,
+        0.88
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5714285714285714,
+      "auroc_ci": [
+        0.5,
+        0.75
+      ],
+      "auprc": 0.5714285714285714
+    },
+    "llm_judge": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5
+    },
+    "self_consistency": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5
+    },
+    "weighted_ensemble": {
+      "precision": 1.0,
+      "recall": 0.14285714285714285,
+      "f1": 0.25,
+      "f1_ci": [
+        0.0,
+        0.6666666666666666
+      ],
+      "accuracy": 0.5714285714285714,
+      "auroc": 0.5714285714285714,
+      "auroc_ci": [
+        0.5,
+        0.75
+      ],
+      "auprc": 0.5714285714285714
+    },
+    "logistic_calibrator": {
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6666666666666666,
+      "f1_ci": [
+        0.35294117647058826,
+        0.88
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5714285714285714,
+      "auroc_ci": [
+        0.5,
+        0.75
+      ],
+      "auprc": 0.5714285714285714
+    }
+  },
+  "common_subset_count": 14,
+  "data_source": "fixture"
+}

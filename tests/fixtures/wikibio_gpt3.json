@@ -1,0 +1,322 @@
+[
+  {
+    "wiki_bio_text": "Marie Curie was a Polish and naturalized-French physicist and chemist who conducted pioneering research on radioactivity.",
+    "gpt3_text": "Marie Curie was a Polish and French scientist. She conducted pioneering research on radioactivity.",
+    "gpt3_sentences": [
+      "Marie Curie was a Polish and French scientist.",
+      "She conducted pioneering research on radioactivity."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Marie Curie was a renowned physicist who studied radioactivity in Paris.",
+      "Marie Curie worked on radioactivity and won two Nobel Prizes."
+    ]
+  },
+  {
+    "wiki_bio_text": "Albert Einstein was a German-born theoretical physicist who developed the theory of relativity.",
+    "gpt3_text": "Albert Einstein was a theoretical physicist born in Germany. He was elected President of Germany in 1930.",
+    "gpt3_sentences": [
+      "Albert Einstein was a theoretical physicist born in Germany.",
+      "He was elected President of Germany in 1930."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Albert Einstein was a German theoretical physicist who developed relativity.",
+      "Einstein lived in Germany and later moved to the United States; he never held political office."
+    ]
+  },
+  {
+    "wiki_bio_text": "Isaac Newton was an English mathematician, physicist, astronomer, and author widely recognized as one of the greatest mathematicians and physicists.",
+    "gpt3_text": "Isaac Newton was an English mathematician and physicist. He formulated the laws of motion and universal gravitation.",
+    "gpt3_sentences": [
+      "Isaac Newton was an English mathematician and physicist.",
+      "He formulated the laws of motion and universal gravitation."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Sir Isaac Newton was an English polymath active as a mathematician and physicist.",
+      "Newton developed the laws of classical mechanics and gravitation."
+    ]
+  },
+  {
+    "wiki_bio_text": "Charles Darwin was an English naturalist, geologist and biologist, best known for his contributions to the science of evolution.",
+    "gpt3_text": "Charles Darwin was an English naturalist who proposed natural selection. He traveled on HMS Beagle to the Galapagos.",
+    "gpt3_sentences": [
+      "Charles Darwin was an English naturalist who proposed natural selection.",
+      "He traveled on HMS Beagle to the Galapagos."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Charles Darwin proposed that species evolve through natural selection.",
+      "Darwin wrote On the Origin of Species after his voyage on HMS Beagle."
+    ]
+  },
+  {
+    "wiki_bio_text": "Nikola Tesla was a Serbian-American engineer and inventor known for his contributions to alternating current electricity supply systems.",
+    "gpt3_text": "Nikola Tesla was an electrical engineer who invented alternating current systems. He founded the Boeing aircraft corporation in Seattle.",
+    "gpt3_sentences": [
+      "Nikola Tesla was an electrical engineer who invented alternating current systems.",
+      "He founded the Boeing aircraft corporation in Seattle."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Nikola Tesla developed alternating current induction motors.",
+      "Tesla was an inventor who designed electrical motors and wireless systems."
+    ]
+  },
+  {
+    "wiki_bio_text": "Rosalind Franklin was an English chemist and X-ray crystallographer whose work was central to the understanding of DNA structure.",
+    "gpt3_text": "Rosalind Franklin was a chemist whose X-ray diffraction images revealed DNA structure. Her Photograph 51 was crucial to the double helix model.",
+    "gpt3_sentences": [
+      "Rosalind Franklin was a chemist whose X-ray diffraction images revealed DNA structure.",
+      "Her Photograph 51 was crucial to the double helix model."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Rosalind Franklin obtained Photograph 51 showing DNA diffraction patterns.",
+      "Franklin worked at King's College London on X-ray crystallography."
+    ]
+  },
+  {
+    "wiki_bio_text": "Alan Turing was an English mathematician, computer scientist, logician, and cryptanalyst who broke the Enigma code at Bletchley Park.",
+    "gpt3_text": "Alan Turing was an English mathematician who broke German wartime ciphers. He invented the first steam locomotive in 1804.",
+    "gpt3_sentences": [
+      "Alan Turing was an English mathematician who broke German wartime ciphers.",
+      "He invented the first steam locomotive in 1804."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Alan Turing worked at Bletchley Park decrypting German messages.",
+      "Turing conceived the universal Turing machine and formal computation."
+    ]
+  },
+  {
+    "wiki_bio_text": "Ada Lovelace was an English mathematician and writer, chiefly known for her work on Charles Babbage's mechanical general-purpose computer.",
+    "gpt3_text": "Ada Lovelace was an English mathematician. She wrote an algorithm intended for execution on the Analytical Engine.",
+    "gpt3_sentences": [
+      "Ada Lovelace was an English mathematician.",
+      "She wrote an algorithm intended for execution on the Analytical Engine."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Ada Lovelace collaborated with Charles Babbage on the Analytical Engine.",
+      "Lovelace is recognized as an early pioneer of computer algorithms."
+    ]
+  },
+  {
+    "wiki_bio_text": "Richard Feynman was an American theoretical physicist known for his work in the path integral formulation of quantum mechanics.",
+    "gpt3_text": "Richard Feynman was an American physicist who introduced Feynman diagrams. He won the 1965 Nobel Prize in Physics.",
+    "gpt3_sentences": [
+      "Richard Feynman was an American physicist who introduced Feynman diagrams.",
+      "He won the 1965 Nobel Prize in Physics."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Feynman was an American quantum physicist known for quantum electrodynamics.",
+      "Richard Feynman received the Nobel Prize in Physics in 1965."
+    ]
+  },
+  {
+    "wiki_bio_text": "Galileo Galilei was an Italian astronomer, physicist and engineer who has been called the father of observational astronomy.",
+    "gpt3_text": "Galileo Galilei was an Italian astronomer who discovered the four largest moons of Jupiter. He invented the transistor at Bell Labs in 1947.",
+    "gpt3_sentences": [
+      "Galileo Galilei was an Italian astronomer who discovered the four largest moons of Jupiter.",
+      "He invented the transistor at Bell Labs in 1947."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Galileo observed the Galilean moons orbiting Jupiter.",
+      "Galileo championed Copernican heliocentrism through telescopic observations."
+    ]
+  },
+  {
+    "wiki_bio_text": "Dr. Jonas Salk was an American virologist who developed one of the first successful polio vaccines in the 1950s.",
+    "gpt3_text": "Dr. Salk worked as a virologist in the U.S. during the polio epidemic. He developed the inactivated polio vaccine tested in 1954.",
+    "gpt3_sentences": [
+      "Dr. Salk worked as a virologist in the U.S. during the polio epidemic.",
+      "He developed the inactivated polio vaccine tested in 1954."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Jonas Salk developed the inactivated polio vaccine in the United States.",
+      "Dr. Salk led trials for the first injectable polio immunization."
+    ]
+  },
+  {
+    "wiki_bio_text": "Louis Pasteur was a French chemist and microbiologist renowned for his discoveries of the principles of vaccination, microbial fermentation and pasteurization.",
+    "gpt3_text": "Louis Pasteur was a French chemist who developed vaccines for rabies and anthrax. He served as Prime Minister of Canada in 1890.",
+    "gpt3_sentences": [
+      "Louis Pasteur was a French chemist who developed vaccines for rabies and anthrax.",
+      "He served as Prime Minister of Canada in 1890."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Louis Pasteur demonstrated pasteurization and created early vaccines.",
+      "Pasteur was a prominent French scientist who studied microbiology."
+    ]
+  },
+  {
+    "wiki_bio_text": "Johannes Kepler was a German astronomer, mathematician, and astrologer best known for his laws of planetary motion.",
+    "gpt3_text": "Johannes Kepler was a German astronomer who formulated three laws of planetary motion. His work provided a foundation for Newton's theory.",
+    "gpt3_sentences": [
+      "Johannes Kepler was a German astronomer who formulated three laws of planetary motion.",
+      "His work provided a foundation for Newton's theory."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Kepler discovered that planetary orbits are elliptical rather than circular.",
+      "Johannes Kepler used Tycho Brahe's observations to deduce planetary laws."
+    ]
+  },
+  {
+    "wiki_bio_text": "Niels Bohr was a Danish physicist who made foundational contributions to understanding atomic structure and quantum theory.",
+    "gpt3_text": "Niels Bohr proposed the Bohr model of the atom with quantized electron orbits. He established the Apple Computer company in California.",
+    "gpt3_sentences": [
+      "Niels Bohr proposed the Bohr model of the atom with quantized electron orbits.",
+      "He established the Apple Computer company in California."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Niels Bohr won the Nobel Prize for his atomic structure model.",
+      "Bohr contributed to the Copenhagen interpretation of quantum mechanics."
+    ]
+  },
+  {
+    "wiki_bio_text": "Dr. Jane Goodall is an English primatologist and anthropologist who studied chimpanzees in Tanzania.",
+    "gpt3_text": "Dr. Goodall traveled from the U.K. to Gombe Stream National Park to observe chimpanzee behavior. She documented wild chimpanzees making and using tools.",
+    "gpt3_sentences": [
+      "Dr. Goodall traveled from the U.K. to Gombe Stream National Park to observe chimpanzee behavior.",
+      "She documented wild chimpanzees making and using tools."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Jane Goodall conducted pioneering long-term studies of chimpanzees in Gombe.",
+      "Dr. Goodall observed chimpanzee social hierarchies and tool use in Tanzania."
+    ]
+  },
+  {
+    "wiki_bio_text": "Gregor Mendel was an Austrian biologist and Augustinian friar who gained posthumous recognition as the founder of the modern science of genetics.",
+    "gpt3_text": "Gregor Mendel established the fundamental laws of inheritance through pea plant experiments. He discovered the planet Pluto in 1930.",
+    "gpt3_sentences": [
+      "Gregor Mendel established the fundamental laws of inheritance through pea plant experiments.",
+      "He discovered the planet Pluto in 1930."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Mendel studied hereditary traits in pea plants in Brno.",
+      "Gregor Mendel established principles of dominant and recessive inheritance."
+    ]
+  },
+  {
+    "wiki_bio_text": "Max Planck was a German theoretical physicist whose discovery of energy quanta won him the Nobel Prize in Physics in 1918.",
+    "gpt3_text": "Max Planck originated quantum theory by introducing the Planck constant. He received the 1918 Nobel Prize in Physics.",
+    "gpt3_sentences": [
+      "Max Planck originated quantum theory by introducing the Planck constant.",
+      "He received the 1918 Nobel Prize in Physics."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Max Planck proposed that electromagnetic radiation is emitted in discrete quanta.",
+      "Planck was a theoretical physicist whose constant h transformed physics."
+    ]
+  },
+  {
+    "wiki_bio_text": "Enrico Fermi was an Italian-American physicist and the creator of the world's first nuclear reactor, the Chicago Pile-1.",
+    "gpt3_text": "Enrico Fermi built the Chicago Pile-1 reactor under Stagg Field. He walked on the Moon during the Apollo 11 mission.",
+    "gpt3_sentences": [
+      "Enrico Fermi built the Chicago Pile-1 reactor under Stagg Field.",
+      "He walked on the Moon during the Apollo 11 mission."
+    ],
+    "annotation": [
+      "accurate",
+      "major_inaccurate"
+    ],
+    "gpt3_text_samples": [
+      "Enrico Fermi achieved the first self-sustaining nuclear chain reaction in Chicago.",
+      "Fermi received the Nobel Prize for his work on induced radioactivity."
+    ]
+  },
+  {
+    "wiki_bio_text": "Dmitri Mendeleev was a Russian chemist and inventor who formulated the Periodic Law and created a farsighted version of the periodic table of elements.",
+    "gpt3_text": "Dmitri Mendeleev organized the chemical elements into the periodic table by atomic weight. He predicted the properties of undiscovered elements.",
+    "gpt3_sentences": [
+      "Dmitri Mendeleev organized the chemical elements into the periodic table by atomic weight.",
+      "He predicted the properties of undiscovered elements."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Mendeleev arranged elements in periodic intervals and left gaps for future elements.",
+      "Dmitri Mendeleev developed the periodic table of elements in 1869."
+    ]
+  },
+  {
+    "wiki_bio_text": "Stephen Hawking was an English theoretical physicist, cosmologist, and author who was director of research at the Centre for Theoretical Cosmology at Cambridge.",
+    "gpt3_text": "Stephen Hawking predicted that black holes emit radiation known as Hawking radiation. He wrote the popular science book A Brief History of Time.",
+    "gpt3_sentences": [
+      "Stephen Hawking predicted that black holes emit radiation known as Hawking radiation.",
+      "He wrote the popular science book A Brief History of Time."
+    ],
+    "annotation": [
+      "accurate",
+      "accurate"
+    ],
+    "gpt3_text_samples": [
+      "Stephen Hawking contributed to singularity theorems and black hole thermodynamics.",
+      "Hawking showed that quantum effects cause black holes to emit radiation."
+    ]
+  }
+]

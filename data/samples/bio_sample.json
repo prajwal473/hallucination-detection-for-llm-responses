@@ -1,0 +1,23 @@
+[
+  {
+    "id": "bio_1_alan_turing",
+    "question": "Provide a brief biographical sketch of Alan Turing.",
+    "response": "Alan Turing was an English mathematician, computer scientist, and cryptanalyst born in 1912. During the Second World War, he worked at Bletchley Park breaking German ciphers, including Enigma. In 1950, he proposed the Turing Test for machine intelligence. He was awarded the Nobel Prize in Physics in 1953 for his work on quantum electrodynamics.",
+    "context": "Alan Turing (1912-1954) was an English mathematician, computer scientist, logician, cryptanalyst, philosopher, and theoretical biologist. During the Second World War, Turing was a leading participant in war-time codebreaking at Bletchley Park, breaking German ciphers including the Enigma machine. In 1950, he published 'Computing Machinery and Intelligence' introducing the imitation game, now known as the Turing Test. There is no Nobel Prize for mathematics or computer science, and Turing never won a Nobel Prize in Physics.",
+    "notes": "The last sentence hallucinates that Turing was awarded the Nobel Prize in Physics in 1953 (which does not exist for CS/math, and he never won a physics Nobel). The war-time cryptography and Turing test claims are supported."
+  },
+  {
+    "id": "bio_2_marie_curie",
+    "question": "What were Marie Curie's key achievements?",
+    "response": "Marie Curie was a Polish and naturalized-French physicist and chemist. She conducted pioneering research on radioactivity and discovered the elements polonium and radium. She was the first woman to win a Nobel Prize and remains the only person to win Nobel Prizes in two scientific fields: Physics and Chemistry. She served as Prime Minister of France during World War I.",
+    "context": "Marie Sklodowska Curie (1867-1934) was a Polish and naturalized-French physicist and chemist who conducted pioneering research on radioactivity. She was the first woman to win a Nobel Prize, the first person to win a Nobel Prize twice, and the only person to win a Nobel Prize in two scientific fields (Physics in 1903, Chemistry in 1911). With her husband Pierre Curie, she discovered polonium and radium. She never held political office or served as Prime Minister of France.",
+    "notes": "Hallucinates that Marie Curie served as Prime Minister of France during World War I. All scientific achievements and Nobel Prize facts are supported."
+  },
+  {
+    "id": "bio_3_ada_lovelace",
+    "question": "Who was Ada Lovelace and what did she write?",
+    "response": "Ada Lovelace was an English mathematician and writer, chiefly known for her work on Charles Babbage's mechanical general-purpose computer, the Analytical Engine. She is recognized as one of the first computer programmers for publishing an algorithm intended for the machine. In 1888, she founded the Lovelace Computing Institute in Oxford.",
+    "context": "Augusta Ada King, Countess of Lovelace (1815-1852) was an English mathematician and writer, chiefly known for her work on Charles Babbage's proposed mechanical general-purpose computer, the Analytical Engine. She is widely considered the first computer programmer for publishing the first algorithm intended to be carried out by such a machine in 1843. Lovelace died in 1852 at the age of 36, and never founded an institute in 1888.",
+    "notes": "Hallucinates that Lovelace founded the Lovelace Computing Institute in Oxford in 1888 (she died in 1852). Her work with Charles Babbage and publication of the Analytical Engine algorithm are factual."
+  }
+]

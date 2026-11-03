@@ -1,0 +1,1255 @@
+"""Evaluation runner for benchmarking hallucination detection across datasets.
+
+Runs pipeline on benchmark examples, caches per-claim outputs in JSONL, trains/selects
+thresholds, detector aggregation strategies, and ensemble alternatives on the dev split only,
+evaluates on the held-out test split with bootstrap confidence intervals, and exports results.json and results.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import sys
+import threading
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+from sklearn.model_selection import GroupKFold
+
+from evaluation.benchmark_loaders import EvalExample, load_benchmark
+from evaluation.metrics import (
+    aggregate_claim_risks,
+    compute_binary_metrics,
+    compute_bootstrap_ci,
+    compute_sentence_scores,
+    find_optimal_threshold,
+    format_metric,
+    score_record,
+    _fast_auroc,
+)
+from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+from src.aggregation.logistic_calibrator import LogisticCalibratorAggregator
+from src.config import load_config
+from src.detectors.factory import build_detectors
+from src.llm.base import BaseLLMProvider
+from src.llm.factory import get_llm_provider
+from src.models import ClaimVerdict, DetectorResult, HallucinationReport
+from src.pipeline import HallucinationDetector
+
+logger = logging.getLogger(__name__)
+
+
+def resolve_model_name(provider: str, model_arg: Optional[str] = None, config: Optional[Any] = None) -> str:
+    """Resolve model identity with precedence: CLI flag > ENV VAR > config/default."""
+    if model_arg and model_arg.strip():
+        return model_arg.strip()
+
+    p = provider.lower()
+    if p == "openai":
+        env_val = os.environ.get("OPENAI_MODEL")
+        if env_val and env_val.strip():
+            return env_val.strip()
+        if config and hasattr(config, "claim_extraction") and config.claim_extraction.llm.model:
+            return config.claim_extraction.llm.model
+        return "gpt-4o-mini"
+    elif p == "anthropic":
+        env_val = os.environ.get("ANTHROPIC_MODEL")
+        if env_val and env_val.strip():
+            return env_val.strip()
+        if config and hasattr(config, "claim_extraction") and config.claim_extraction.llm.model:
+            return config.claim_extraction.llm.model
+        return "claude-haiku-5-5"
+    elif p == "hf_local":
+        env_val = os.environ.get("HF_MODEL_NAME")
+        if env_val and env_val.strip():
+            return env_val.strip()
+        if config and hasattr(config, "claim_extraction") and config.claim_extraction.llm.model:
+            return config.claim_extraction.llm.model
+        return "Qwen/Qwen2.5-0.5B-Instruct"
+    else:  # mock
+        return "default"
+
+
+class CallBudgetExceededException(BaseException):
+    """Raised when the maximum LLM call budget is reached.
+
+    Derives from BaseException so generic 'except Exception:' handlers in
+    detectors, extractors, and retries cannot swallow it.
+    """
+    pass
+
+
+class CallCountingLLMProvider(BaseLLMProvider):
+    """Thread-safe wrapper that counts calls and enforces hard budget limits.
+
+    Cost accounting convention:
+      - generate: 1 API call
+      - generate_structured: 1 API call
+      - generate_samples:
+          * Anthropic and HF providers loop internally making N distinct HTTP requests -> counted as N calls.
+          * OpenAI supports batched sampling in a single API call (n=n) -> counted as 1 call.
+          * Mock simulates single-request dispatch -> counted as 1 call.
+    """
+
+    def __init__(self, provider: BaseLLMProvider, max_calls: Optional[int] = None) -> None:
+        self.provider = provider
+        self.total_calls: int = 0
+        self.max_calls = max_calls
+        self._lock = threading.Lock()
+
+    def _increment_and_check(self, calls: int = 1) -> None:
+        with self._lock:
+            if self.max_calls is not None and self.total_calls >= self.max_calls:
+                raise CallBudgetExceededException(
+                    f"LLM call budget exceeded: {self.total_calls} >= {self.max_calls}"
+                )
+            self.total_calls += calls
+            if self.max_calls is not None and self.total_calls > self.max_calls:
+                raise CallBudgetExceededException(
+                    f"LLM call budget exceeded: {self.total_calls} > {self.max_calls}"
+                )
+
+    def generate(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.0,
+        max_tokens: int = 500,
+    ) -> str:
+        self._increment_and_check(1)
+        return self.provider.generate(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+    def generate_samples(
+        self,
+        prompt: str,
+        n: int = 3,
+        temperature: float = 0.7,
+        max_tokens: int = 300,
+    ) -> List[str]:
+        p_name = getattr(self.provider, "__class__", type(self.provider)).__name__.lower()
+        if "anthropic" in p_name or "hf" in p_name:
+            calls = n
+        else:
+            calls = 1
+        self._increment_and_check(calls)
+        return self.provider.generate_samples(
+            prompt=prompt,
+            n=n,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+    def generate_structured(
+        self,
+        prompt: str,
+        response_model: Any,
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.0,
+        max_tokens: int = 500,
+    ) -> Any:
+        self._increment_and_check(1)
+        return self.provider.generate_structured(
+            prompt=prompt,
+            response_model=response_model,
+            system_prompt=system_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+
+def compute_claim_risk(res: Optional[DetectorResult]) -> Tuple[Optional[float], bool]:
+    """Convert a single detector result into (risk, has_voted)."""
+    if res is None or res.error:
+        return (None, False)
+
+    if res.verdict == ClaimVerdict.SUPPORTED:
+        return (0.5 - 0.5 * res.confidence, True)
+    elif res.verdict == ClaimVerdict.CONTRADICTED:
+        return (0.5 + 0.5 * res.confidence, True)
+    elif res.verdict == ClaimVerdict.UNVERIFIABLE:
+        if res.confidence == 0.0:
+            return (None, False)  # Abstention
+        return (0.5, True)
+    return (None, False)
+
+
+def extract_detector_claim_risks(report: HallucinationReport) -> Dict[str, List[float]]:
+    """Extract list of valid non-abstaining claim risks per detector."""
+    detectors = report.metadata.get("detectors_used", ["nli", "llm_judge", "self_consistency"])
+    detector_risks: Dict[str, List[float]] = {d: [] for d in detectors}
+
+    for cv in report.claims:
+        for det_name in detectors:
+            det_res = cv.detector_results.get(det_name)
+            risk, has_voted = compute_claim_risk(det_res)
+            if has_voted and risk is not None:
+                detector_risks[det_name].append(risk)
+
+    return detector_risks
+
+
+def extract_detector_response_scores(
+    report: HallucinationReport,
+    chosen_aggregations: Optional[Dict[str, str]] = None,
+) -> Dict[str, Optional[float]]:
+    """Compute response-level score per detector using unified score_record."""
+    claim_risks = extract_detector_claim_risks(report)
+    record = {"claim_risks": claim_risks, "report": report.model_dump(), "detector_scores": {}}
+    scores, _ = score_record(record, detector_aggs=chosen_aggregations, ensemble_agg="mean")
+    return scores
+
+
+def split_dev_test(
+    examples: Sequence[EvalExample],
+    dev_fraction: float = 0.3,
+    seed: int = 42,
+) -> Tuple[List[EvalExample], List[EvalExample]]:
+    """Partition examples into disjoint dev and test splits strictly by group_id."""
+    if not examples:
+        return [], []
+
+    group_map: Dict[str, List[EvalExample]] = {}
+    for ex in examples:
+        gid = ex.group_id if ex.group_id else ex.id
+        group_map.setdefault(gid, []).append(ex)
+
+    unique_gids = sorted(list(group_map.keys()))
+    rng = random.Random(seed)
+    rng.shuffle(unique_gids)
+
+    n_dev_groups = max(1, int(round(len(unique_gids) * dev_fraction)))
+    dev_gids = set(unique_gids[:n_dev_groups])
+    test_gids = set(unique_gids[n_dev_groups:])
+
+    dev: List[EvalExample] = []
+    test: List[EvalExample] = []
+    for gid in dev_gids:
+        dev.extend(group_map[gid])
+    for gid in test_gids:
+        test.extend(group_map[gid])
+
+    rng.shuffle(dev)
+    rng.shuffle(test)
+
+    dev_groups = {e.group_id or e.id for e in dev}
+    test_groups = {e.group_id or e.id for e in test}
+    assert len(dev_groups & test_groups) == 0, "Dev and test splits must share zero group IDs!"
+
+    return dev, test
+
+
+class EvaluationRunner:
+    """Orchestrates end-to-end benchmark evaluation, caching, training, and reporting."""
+
+    def __init__(
+        self,
+        dataset: str = "halueval_qa",
+        max_examples: int = 100,
+        seed: int = 42,
+        provider: str = "mock",
+        model: Optional[str] = None,
+        config_path: Optional[str] = None,
+        split_dev_fraction: float = 0.3,
+        out_dir: str = "evaluation_results",
+        resume: bool = True,
+        use_fixtures: bool = False,
+        dry_run: bool = False,
+        install_calibrator: bool = False,
+        pipeline: Optional[HallucinationDetector] = None,
+        embedder: Optional[Any] = None,
+        nli_predict_fn: Optional[Any] = None,
+        max_llm_calls: Optional[int] = None,
+    ) -> None:
+        self.dataset = dataset
+        self.max_examples = max_examples
+        self.seed = seed
+        self.provider_name = provider
+        self.config_path = config_path
+        self.split_dev_fraction = split_dev_fraction
+        self.resume = resume
+        self.use_fixtures = use_fixtures
+        self.dry_run = dry_run
+        self.install_calibrator = install_calibrator
+        self.max_llm_calls = max_llm_calls
+        self.is_partial: bool = False
+
+        # Load pipeline configuration
+        self.config = load_config(config_path)
+        self.config.default_llm_provider = provider
+
+        # Resolve model name with strict precedence: CLI flag > ENV VAR > config/default
+        self.model_name = resolve_model_name(provider=provider, model_arg=model, config=self.config)
+        self.model_slug = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", self.model_name)
+
+        # Output directory namespaced by provider and resolved model
+        self.out_dir = Path(out_dir) / dataset / f"{provider}_{self.model_slug}"
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.outputs_path = self.out_dir / "outputs.jsonl"
+        self.results_json_path = self.out_dir / "results.json"
+        self.results_md_path = self.out_dir / "results.md"
+
+        # Compute deterministic configuration fingerprint
+        config_json = self.config.model_dump_json()
+        self.config_hash = hashlib.sha256(config_json.encode("utf-8")).hexdigest()[:12]
+        self.fingerprint = {
+            "dataset": self.dataset,
+            "seed": self.seed,
+            "max_examples": self.max_examples,
+            "split_dev_fraction": self.split_dev_fraction,
+            "provider": self.provider_name,
+            "model": self.model_name,
+            "use_fixtures": bool(self.use_fixtures),
+            "data_source": "fixture" if self.use_fixtures else "hf",
+            "verbalize_answers": bool(getattr(self.config.eval, "verbalize_answers", True)),
+            "config_hash": self.config_hash,
+        }
+
+        # If dry run is requested, do not construct provider or verify API keys
+        if self.dry_run:
+            self.counting_llm = None
+            self.pipeline = None
+            return
+
+        # Strict provider initialization: never silently fall back to mock when non-mock is requested
+        allow_mock = (provider == "mock")
+        base_llm = get_llm_provider(provider, allow_mock_fallback=allow_mock)
+        self.counting_llm = CallCountingLLMProvider(base_llm, max_calls=max_llm_calls)
+
+        # Configure embedder and offline NLI prediction:
+        if embedder is not None:
+            self.embedder = embedder
+        elif self.provider_name == "mock":
+            self.embedder = DeterministicOfflineEmbedder()
+        else:
+            self.embedder = None
+
+        if nli_predict_fn is not None:
+            self.nli_predict_fn = nli_predict_fn
+        elif self.provider_name == "mock":
+            self.nli_predict_fn = default_offline_nli_predict
+        else:
+            self.nli_predict_fn = None
+
+        if pipeline is not None:
+            self.pipeline = pipeline
+        else:
+            mock_scorer = None
+            if self.provider_name == "mock":
+                from src.models import ClaimVerdict
+                mock_scorer = lambda c, s: (
+                    ClaimVerdict.SUPPORTED if any(w in s.lower() for w in c.text.lower().split() if len(w) > 3)
+                    else ClaimVerdict.UNVERIFIABLE,
+                    0.85
+                )
+
+            self.detectors = build_detectors(
+                self.config,
+                self.counting_llm,
+                nli_predict_fn=self.nli_predict_fn,
+                sample_scorer=mock_scorer,
+            )
+
+            def custom_retriever_factory(config=None, context=None):
+                if self.provider_name == "mock":
+                    if context and context.strip():
+                        from src.retrieval.faiss_retriever import FAISSRetriever
+                        r = FAISSRetriever(
+                            embedder=self.embedder or DeterministicOfflineEmbedder(),
+                            force_numpy=True,
+                        )
+                        r.index_context(context)
+                        return r
+                    from src.retrieval.base import NullRetriever
+                    return NullRetriever()
+                from src.retrieval.factory import get_retriever
+                return get_retriever(config=config, context=context)
+
+            self.pipeline = HallucinationDetector(
+                config=self.config,
+                llm_provider=self.counting_llm,
+                retriever_factory=custom_retriever_factory,
+                detectors=self.detectors,
+            )
+
+    def _load_cached_outputs(self) -> Dict[str, Dict[str, Any]]:
+        cached: Dict[str, Dict[str, Any]] = {}
+        if not self.outputs_path.exists():
+            return cached
+
+        try:
+            with open(self.outputs_path, "r", encoding="utf-8") as f:
+                lines = [line.strip() for line in f if line.strip()]
+        except Exception as e:
+            logger.warning("Error reading cached outputs (%s); starting fresh.", e)
+            return cached
+
+        if not lines:
+            return cached
+
+        # Check fingerprint of EVERY record on resume and refuse records without one
+        for line_num, line in enumerate(lines, 1):
+            try:
+                record = json.loads(line)
+            except Exception as e:
+                raise ValueError(f"Invalid JSON record at line {line_num} in '{self.outputs_path}': {e}")
+
+            rec_fp = record.get("fingerprint")
+            if rec_fp is None:
+                raise ValueError(
+                    f"Record '{record.get('id', f'line_{line_num}')}' in '{self.outputs_path}' is missing a run fingerprint. "
+                    "Cannot safely resume. Run with --no-resume to recompute from scratch."
+                )
+
+            mismatches = []
+            for k, v in self.fingerprint.items():
+                if rec_fp.get(k) != v:
+                    mismatches.append(f"  • {k}: current={v!r} vs cached={rec_fp.get(k)!r}")
+
+            if mismatches:
+                diff_str = "\n".join(mismatches)
+                raise ValueError(
+                    f"Run fingerprint mismatch on resume for '{self.outputs_path}' at record '{record.get('id')}'!\n"
+                    f"Differences:\n{diff_str}\n\n"
+                    f"Run with --no-resume to recompute from scratch or specify a new --out-dir."
+                )
+
+            cached[record["id"]] = record
+
+        return cached
+
+    def run_pipeline_on_dataset(
+        self,
+        dev_examples: List[EvalExample],
+        test_examples: List[EvalExample],
+    ) -> List[Dict[str, Any]]:
+        """Run detector pipeline on all examples with per-claim caching and resume support."""
+        cached_records = self._load_cached_outputs() if self.resume else {}
+        records: List[Dict[str, Any]] = []
+
+        # Requirement 3: Shuffle dev+test with the seed so a budget stop leaves both splits populated
+        rng = random.Random(self.seed)
+        all_items: List[Tuple[str, EvalExample]] = [("dev", e) for e in dev_examples] + [("test", e) for e in test_examples]
+        rng.shuffle(all_items)
+
+        with open(self.outputs_path, "a" if self.resume else "w", encoding="utf-8") as f_out:
+            for split, example in all_items:
+                # Recompute splits every run: always use freshly computed split
+                if example.id in cached_records:
+                    rec = dict(cached_records[example.id])
+                    rec["split"] = split  # Recomputed split
+                    records.append(rec)
+                    continue
+
+                if self.max_llm_calls is not None and self.counting_llm.total_calls >= self.max_llm_calls:
+                    logger.warning(
+                        "LLM call budget limit reached (%d calls). Stopping pipeline.",
+                        self.counting_llm.total_calls,
+                    )
+                    self.is_partial = True
+                    break
+
+                t0 = time.time()
+                calls_before = self.counting_llm.total_calls
+                report = None
+                error_msg = None
+
+                try:
+                    report = self.pipeline.run(
+                        question=example.question,
+                        response=example.response,
+                        context=example.context,
+                        precomputed_samples=example.precomputed_samples,
+                    )
+                except CallBudgetExceededException:
+                    logger.warning("Call budget exhausted mid-example. Discarding in-progress record.")
+                    self.is_partial = True
+                    break
+                except Exception as e:
+                    error_msg = str(e)
+                    logger.error("Error evaluating example '%s': %s", example.id, e)
+
+                elapsed = time.time() - t0
+                calls_used = self.counting_llm.total_calls - calls_before
+
+                if report is not None:
+                    claim_risks = extract_detector_claim_risks(report)
+                    report_dict = report.model_dump()
+                else:
+                    claim_risks = {}
+                    report_dict = None
+
+                initial_scores, _ = score_record(
+                    {"claim_risks": claim_risks, "report": report_dict, "detector_scores": {}},
+                    detector_aggs=None,
+                    ensemble_agg="mean",
+                )
+
+                record = {
+                    "id": example.id,
+                    "group_id": example.group_id or example.id,
+                    "split": split,
+                    "label": example.label,
+                    "question": example.question,
+                    "response": example.response,
+                    "context": example.context,
+                    "claim_labels": example.claim_labels,
+                    "sentence_spans": example.sentence_spans,
+                    "elapsed_sec": elapsed,
+                    "llm_calls": calls_used,
+                    "error": error_msg,
+                    "fingerprint": self.fingerprint,
+                    "detector_scores": initial_scores,
+                    "claim_risks": claim_risks,
+                    "report": report_dict,
+                }
+
+                f_out.write(json.dumps(record) + "\n")
+                f_out.flush()
+                records.append(record)
+
+        return records
+
+    def select_detector_aggregations(
+        self,
+        dev_records: List[Dict[str, Any]],
+    ) -> Dict[str, str]:
+        """Select best response aggregation (mean, max, or noisy_or) per detector on the dev split."""
+        detectors = ["nli", "llm_judge", "self_consistency"]
+        candidate_methods = ["mean", "max", "noisy_or"]
+        chosen: Dict[str, str] = {}
+
+        for det in detectors:
+            best_method = "mean"
+            best_auroc = -1.0
+
+            for method in candidate_methods:
+                scores: List[float] = []
+                labels: List[int] = []
+                for r in dev_records:
+                    if r.get("error") is not None:
+                        continue
+                    rec_scores, _ = score_record(r, detector_aggs={det: method}, ensemble_agg="mean")
+                    s = rec_scores.get(det)
+                    if s is not None:  # Exclude abstentions
+                        scores.append(s)
+                        labels.append(r["label"])
+
+                if len(np.unique(labels)) >= 2:
+                    auroc = _fast_auroc(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float))
+                    if auroc > best_auroc:
+                        best_auroc = auroc
+                        best_method = method
+
+            chosen[det] = best_method
+            print(f"[Detector Aggregation Selection] {det}: CHOSEN '{best_method}' (Dev AUROC: {best_auroc:.3f})")
+
+        return chosen
+
+    def select_ensemble_aggregation(
+        self,
+        dev_records: List[Dict[str, Any]],
+        chosen_detector_aggs: Dict[str, str],
+    ) -> str:
+        """Select best alternative score (mean, max, or noisy_or) for weighted ensemble on dev split."""
+        candidate_aggs = ["mean", "max", "noisy_or"]
+        best_agg = "mean"
+        best_auroc = -1.0
+
+        for agg in candidate_aggs:
+            scores: List[float] = []
+            labels: List[int] = []
+            for r in dev_records:
+                if r.get("error") is not None:
+                    continue
+                rec_scores, _ = score_record(r, detector_aggs=chosen_detector_aggs, ensemble_agg=agg)
+                s = rec_scores.get("weighted_ensemble")
+                if s is not None:
+                    scores.append(s)
+                    labels.append(r["label"])
+
+            if len(np.unique(labels)) >= 2:
+                auroc = _fast_auroc(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float))
+                if auroc > best_auroc:
+                    best_auroc = auroc
+                    best_agg = agg
+
+        print(f"[Ensemble Aggregation Selection] weighted_ensemble: CHOSEN '{best_agg}' (Dev AUROC: {best_auroc:.3f})")
+        return best_agg
+
+    def train_and_select_calibrator(
+        self,
+        dev_records: List[Dict[str, Any]],
+        chosen_detector_aggs: Dict[str, str],
+        chosen_ensemble_agg: str,
+    ) -> Tuple[str, LogisticCalibratorAggregator, float]:
+        """Train response-level logistic calibrator on dev split using GroupKFold on group_id."""
+        calibrator = LogisticCalibratorAggregator(
+            decision_thresholds=self.config.aggregation.decision_thresholds
+        )
+
+        valid_dev = [r for r in dev_records if r.get("error") is None]
+        X_list = []
+        y_list = []
+        groups = []
+        ens_scores = []
+
+        for r in valid_dev:
+            scores, feats = score_record(r, detector_aggs=chosen_detector_aggs, ensemble_agg=chosen_ensemble_agg)
+            X_list.append(feats)
+            y_list.append(r["label"])
+            groups.append(r["group_id"])
+            ens_scores.append(scores.get("weighted_ensemble", 0.5))
+
+        y_dev = np.asarray(y_list, dtype=int)
+        unique_classes = np.unique(y_dev)
+        unique_groups = list(set(groups))
+
+        ensemble_dev_auroc = 0.5
+        if len(unique_classes) >= 2:
+            try:
+                ensemble_dev_auroc = compute_binary_metrics(y_dev, ens_scores)["auroc"]
+            except Exception:
+                ensemble_dev_auroc = 0.5
+
+        if len(X_list) < 6 or len(unique_classes) < 2 or len(unique_groups) < 2:
+            print("[Calibrator Selection] Insufficient dev records or groups. Defaulting to weighted ensemble.")
+            return "weighted_ensemble", calibrator, ensemble_dev_auroc
+
+        X = np.array(X_list)
+        y = np.array(y_list)
+
+        n_splits = min(5, len(unique_groups))
+        cv = GroupKFold(n_splits=n_splits)
+        cv_aurocs: List[float] = []
+
+        for train_idx, val_idx in cv.split(X, y, groups=groups):
+            X_tr, y_tr = X[train_idx], y[train_idx]
+            X_val, y_val = X[val_idx], y[val_idx]
+
+            if len(np.unique(y_val)) < 2 or len(np.unique(y_tr)) < 2:
+                continue
+
+            fold_model = calibrator.model.__class__(**calibrator.model.get_params())
+            fold_model.fit(X_tr, y_tr)
+            val_probs = fold_model.predict_proba(X_val)[:, 1]
+            try:
+                fold_auroc = compute_binary_metrics(y_val, val_probs)["auroc"]
+                cv_aurocs.append(fold_auroc)
+            except Exception:
+                pass
+
+        cv_auroc = float(np.mean(cv_aurocs)) if cv_aurocs else 0.5
+
+        # Fit final model on all dev records
+        calibrator.model.fit(X, y)
+        calibrator.is_fitted = True
+
+        # Save to output directory
+        out_cal_path = self.out_dir / "calibrator.joblib"
+        calibrator.save(out_cal_path)
+
+        if self.install_calibrator:
+            models_dir = Path("models")
+            models_dir.mkdir(parents=True, exist_ok=True)
+            installed_path = models_dir / "logistic_calibrator.joblib"
+            shutil.copyfile(out_cal_path, installed_path)
+            print(f"[Calibrator Installation] Installed trained calibrator to '{installed_path}'")
+
+        chosen_method = "weighted_ensemble"
+        if cv_auroc > ensemble_dev_auroc:
+            chosen_method = "logistic_calibrator"
+            print(f"[Calibrator Selection] CHOSEN: Logistic Calibrator (CV AUROC: {cv_auroc:.3f} > Ensemble: {ensemble_dev_auroc:.3f})")
+        else:
+            print(f"[Calibrator Selection] CHOSEN: Weighted Ensemble (Ensemble AUROC: {ensemble_dev_auroc:.3f} >= Calibrator CV: {cv_auroc:.3f})")
+
+        return chosen_method, calibrator, cv_auroc
+
+    def evaluate_methods(
+        self,
+        records: List[Dict[str, Any]],
+        calibrator: LogisticCalibratorAggregator,
+        chosen_method: str,
+        chosen_detector_aggs: Dict[str, str],
+        chosen_ensemble_agg: str,
+    ) -> Dict[str, Any]:
+        """Compute metrics on held-out test split, excluding failures and evaluating common subset."""
+        dev_records = [r for r in records if r["split"] == "dev"]
+        test_records = [r for r in records if r["split"] == "test"]
+
+        # Unified scoring with score_record
+        for r in records:
+            scores, feats = score_record(r, detector_aggs=chosen_detector_aggs, ensemble_agg=chosen_ensemble_agg)
+            r["detector_scores"] = scores
+            if calibrator.is_fitted:
+                r["detector_scores"]["logistic_calibrator"] = float(calibrator.model.predict_proba(feats.reshape(1, -1))[0, 1])
+            else:
+                r["detector_scores"]["logistic_calibrator"] = scores.get("weighted_ensemble", 0.5)
+
+        method_names = ["nli", "llm_judge", "self_consistency", "weighted_ensemble", "logistic_calibrator"]
+
+        valid_test = [r for r in test_records if r.get("error") is None]
+        total_failures = len(test_records) - len(valid_test)
+
+        results: Dict[str, Any] = {
+            "dataset": self.dataset,
+            "provider": self.provider_name,
+            "model": self.model_name,
+            "chosen_aggregation": chosen_method,
+            "chosen_detector_aggregations": chosen_detector_aggs,
+            "chosen_ensemble_aggregation": chosen_ensemble_agg,
+            "total_examples": len(records),
+            "dev_count": len(dev_records),
+            "test_count": len(test_records),
+            "valid_test_count": len(valid_test),
+            "failed_test_count": total_failures,
+            "is_partial": self.is_partial,
+            "max_llm_calls": self.max_llm_calls,
+            "total_llm_calls_used": self.counting_llm.total_calls if self.counting_llm else 0,
+            "fingerprint": self.fingerprint,
+            "methods": {},
+            "common_subset": {},
+        }
+
+        # 1. Individual Method Evaluation on Valid Test Split
+        for method in method_names:
+            dev_scores = [r["detector_scores"].get(method) for r in dev_records if r.get("error") is None and r["detector_scores"].get(method) is not None]
+            dev_labels = [r["label"] for r in dev_records if r.get("error") is None and r["detector_scores"].get(method) is not None]
+
+            optimal_thresh = find_optimal_threshold(dev_labels, dev_scores, metric="f1")
+
+            test_scores = []
+            test_labels = []
+            abstentions = 0
+
+            for r in valid_test:
+                score = r["detector_scores"].get(method)
+                if score is None:
+                    abstentions += 1
+                else:
+                    test_scores.append(score)
+                    test_labels.append(r["label"])
+
+            abstention_rate = abstentions / len(valid_test) if valid_test else 0.0
+
+            if test_scores and len(np.unique(test_labels)) > 0:
+                metrics = compute_binary_metrics(test_labels, test_scores, threshold=optimal_thresh)
+                ci = compute_bootstrap_ci(test_labels, test_scores, threshold=optimal_thresh, seed=self.seed)
+            else:
+                metrics = compute_binary_metrics([], [])
+                ci = {"f1_ci": (0.0, 0.0), "auroc_ci": (0.5, 0.5)}
+
+            results["methods"][method] = {
+                "threshold": optimal_thresh,
+                "precision": metrics["precision"],
+                "recall": metrics["recall"],
+                "f1": metrics["f1"],
+                "f1_ci": ci["f1_ci"],
+                "accuracy": metrics["accuracy"],
+                "auroc": metrics["auroc"],
+                "auroc_ci": ci["auroc_ci"],
+                "auprc": metrics["auprc"],
+                "abstentions": abstentions,
+                "abstention_rate": abstention_rate,
+                "failures": total_failures,
+            }
+
+        # 2. Common Non-Abstaining Subset Evaluation
+        common_records = [
+            r for r in valid_test
+            if all(r["detector_scores"].get(m) is not None for m in method_names)
+        ]
+        results["common_subset_count"] = len(common_records)
+
+        if common_records:
+            common_labels = [r["label"] for r in common_records]
+            for method in method_names:
+                scores = [r["detector_scores"][method] for r in common_records]
+                thresh = results["methods"][method]["threshold"]
+                metrics = compute_binary_metrics(common_labels, scores, threshold=thresh)
+                ci = compute_bootstrap_ci(common_labels, scores, threshold=thresh, seed=self.seed)
+                results["common_subset"][method] = {
+                    "precision": metrics["precision"],
+                    "recall": metrics["recall"],
+                    "f1": metrics["f1"],
+                    "f1_ci": ci["f1_ci"],
+                    "accuracy": metrics["accuracy"],
+                    "auroc": metrics["auroc"],
+                    "auroc_ci": ci["auroc_ci"],
+                    "auprc": metrics["auprc"],
+                }
+
+        # 3. Sentence-Level Evaluation (WikiBio) using preserved sentence_spans
+        has_sentence_annotations = any(r.get("claim_labels") is not None for r in valid_test)
+        if has_sentence_annotations:
+            results["sentence_level"] = self._compute_sentence_level_metrics(
+                dev_records=[r for r in dev_records if r.get("error") is None],
+                test_records=valid_test,
+                chosen_detector_aggs=chosen_detector_aggs,
+            )
+
+        return results
+
+    def _compute_sentence_level_metrics(
+        self,
+        dev_records: List[Dict[str, Any]],
+        test_records: List[Dict[str, Any]],
+        chosen_detector_aggs: Dict[str, str],
+    ) -> Dict[str, Any]:
+        """Sentence-level factual veracity metrics across detectors, excluding sentences with no overlapping claims."""
+        methods = ["nli", "llm_judge", "self_consistency", "weighted_ensemble"]
+        sentence_results: Dict[str, Any] = {
+            "methods": {},
+            "uncovered_sentences": 0,
+            "evaluated_sentences": 0,
+        }
+
+        # Compute dev and test sentence scores per method
+        dev_data: Dict[str, Tuple[List[int], List[float]]] = {m: ([], []) for m in methods}
+        test_data: Dict[str, Tuple[List[int], List[float]]] = {m: ([], []) for m in methods}
+        total_uncovered_test = 0
+        total_eval_test = 0
+
+        for r in dev_records:
+            labels = r.get("claim_labels")
+            spans = r.get("sentence_spans")
+            rep = r.get("report")
+            if not labels or not spans or not rep:
+                continue
+            claims = rep.get("claims", [])
+
+            for m in methods:
+                claim_spans_risks = []
+                for c in claims:
+                    span = (c.get("claim", {}).get("start_char", 0), c.get("claim", {}).get("end_char", 0))
+                    if m == "weighted_ensemble":
+                        risk = c.get("hallucination_score", 0.0)
+                    else:
+                        d_res = c.get("detector_results", {}).get(m)
+                        if d_res:
+                            v = d_res.get("verdict")
+                            conf = d_res.get("confidence", 0.0)
+                            risk = (0.5 - 0.5 * conf) if v == "Supported" else ((0.5 + 0.5 * conf) if v == "Contradicted" else 0.5)
+                        else:
+                            risk = 0.5
+                    claim_spans_risks.append((span, float(risk)))
+
+                valid_sent_scores, _ = compute_sentence_scores(spans, claim_spans_risks)
+                for s_idx, s_score in valid_sent_scores:
+                    if s_idx < len(labels):
+                        dev_data[m][0].append(labels[s_idx])
+                        dev_data[m][1].append(s_score)
+
+        for r in test_records:
+            labels = r.get("claim_labels")
+            spans = r.get("sentence_spans")
+            rep = r.get("report")
+            if not labels or not spans or not rep:
+                continue
+            claims = rep.get("claims", [])
+
+            for m in methods:
+                claim_spans_risks = []
+                for c in claims:
+                    span = (c.get("claim", {}).get("start_char", 0), c.get("claim", {}).get("end_char", 0))
+                    if m == "weighted_ensemble":
+                        risk = c.get("hallucination_score", 0.0)
+                    else:
+                        d_res = c.get("detector_results", {}).get(m)
+                        if d_res:
+                            v = d_res.get("verdict")
+                            conf = d_res.get("confidence", 0.0)
+                            risk = (0.5 - 0.5 * conf) if v == "Supported" else ((0.5 + 0.5 * conf) if v == "Contradicted" else 0.5)
+                        else:
+                            risk = 0.5
+                    claim_spans_risks.append((span, float(risk)))
+
+                valid_sent_scores, uncovered = compute_sentence_scores(spans, claim_spans_risks)
+                if m == "weighted_ensemble":
+                    total_uncovered_test += uncovered
+                    total_eval_test += len(valid_sent_scores)
+
+                for s_idx, s_score in valid_sent_scores:
+                    if s_idx < len(labels):
+                        test_data[m][0].append(labels[s_idx])
+                        test_data[m][1].append(s_score)
+
+        sentence_results["uncovered_sentences"] = total_uncovered_test
+        sentence_results["evaluated_sentences"] = total_eval_test
+
+        for m in methods:
+            dev_y, dev_scores = dev_data[m]
+            test_y, test_scores = test_data[m]
+
+            opt_thresh = find_optimal_threshold(dev_y, dev_scores, metric="f1") if dev_y else 0.5
+
+            if test_y and len(np.unique(test_y)) > 0:
+                metrics = compute_binary_metrics(test_y, test_scores, threshold=opt_thresh)
+                ci = compute_bootstrap_ci(test_y, test_scores, threshold=opt_thresh, seed=self.seed)
+            else:
+                metrics = compute_binary_metrics([], [])
+                ci = {"f1_ci": (0.0, 0.0), "auroc_ci": (0.5, 0.5)}
+
+            sentence_results["methods"][m] = {
+                "threshold": opt_thresh,
+                "precision": metrics["precision"],
+                "recall": metrics["recall"],
+                "f1": metrics["f1"],
+                "f1_ci": ci["f1_ci"],
+                "accuracy": metrics["accuracy"],
+                "auroc": metrics["auroc"],
+                "auroc_ci": ci["auroc_ci"],
+                "auprc": metrics["auprc"],
+            }
+
+        return sentence_results
+
+    def generate_markdown_report(self, results: Dict[str, Any]) -> str:
+        """Render results dictionary into a comprehensive Markdown table."""
+        lines = [
+            f"# Evaluation Results: {results['dataset'].upper()}",
+            f"- **Provider / Model**: `{results['provider']}` / `{results.get('model', 'default')}`",
+            f"- **Data Source**: `{results.get('data_source', 'fixture').upper()}`",
+            f"- **Chosen Method**: `{results['chosen_aggregation']}`",
+            f"- **Samples**: {results['total_examples']} total ({results['dev_count']} dev / {results['test_count']} test)",
+            f"- **Valid Test Evaluated**: {results.get('valid_test_count', 0)} (Failed: {results.get('failed_test_count', 0)})",
+        ]
+
+        if results.get("is_partial"):
+            lines.extend([
+                "",
+                "> [!WARNING]",
+                f"> **PARTIAL EVALUATION (Hard Budget Reached)**: Stopped after {results.get('total_llm_calls_used')} calls "
+                f"(budget: {results.get('max_llm_calls')} calls).",
+            ])
+
+        det_aggs = results.get("chosen_detector_aggregations", {})
+        ens_agg = results.get("chosen_ensemble_aggregation", "mean")
+        if det_aggs:
+            agg_str = ", ".join(f"`{k}`: {v}" for k, v in det_aggs.items())
+            lines.append(f"- **Detector Aggregations**: {agg_str}")
+        lines.append(f"- **Ensemble Alternative**: `{ens_agg}`")
+
+        lines.extend([
+            "",
+            "## Response-Level Performance (Held-out Test Split)",
+            "",
+            "| Method | F1 (95% CI) | AUROC (95% CI) | AUPRC | Precision | Recall | Accuracy | Abstentions | Failures |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ])
+
+        methods = results.get("methods", {})
+        for name, m in methods.items():
+            f1_str = format_metric(m["f1"], m["f1_ci"])
+            auroc_str = format_metric(m["auroc"], m["auroc_ci"])
+            agg_tag = f" ({det_aggs[name]})" if name in det_aggs else (f" ({ens_agg})" if name == "weighted_ensemble" else "")
+            line = (
+                f"| **{name}{agg_tag}** | {f1_str} | {auroc_str} | {m['auprc']:.3f} | "
+                f"{m['precision']:.3f} | {m['recall']:.3f} | {m['accuracy']:.3f} | "
+                f"{m['abstentions']} ({m['abstention_rate']:.1%}) | {m['failures']} |"
+            )
+            lines.append(line)
+
+        # Common Subset Section
+        common = results.get("common_subset", {})
+        if common:
+            n_com = results.get("common_subset_count", 0)
+            lines.extend([
+                "",
+                f"## Common Non-Abstaining Subset (N = {n_com})",
+                "",
+                "| Method | F1 (95% CI) | AUROC (95% CI) | AUPRC | Precision | Recall | Accuracy |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ])
+            for name, m in common.items():
+                f1_str = format_metric(m["f1"], m["f1_ci"])
+                auroc_str = format_metric(m["auroc"], m["auroc_ci"])
+                lines.append(
+                    f"| **{name}** | {f1_str} | {auroc_str} | {m['auprc']:.3f} | "
+                    f"{m['precision']:.3f} | {m['recall']:.3f} | {m['accuracy']:.3f} |"
+                )
+
+        if "sentence_level" in results and results["sentence_level"]:
+            sl = results["sentence_level"]
+            lines.extend([
+                "",
+                "## Sentence-Level Performance (WikiBio-GPT3)",
+                f"- **Evaluated Sentences**: {sl.get('evaluated_sentences', 0)}",
+                f"- **Uncovered Sentences Excluded**: {sl.get('uncovered_sentences', 0)}",
+                "",
+                "| Method | F1 (95% CI) | AUROC (95% CI) | AUPRC | Precision | Recall | Accuracy |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ])
+            for m_name, sm in sl.get("methods", {}).items():
+                f1_str = format_metric(sm["f1"], sm["f1_ci"])
+                auroc_str = format_metric(sm["auroc"], sm["auroc_ci"])
+                lines.append(
+                    f"| **{m_name}** | {f1_str} | {auroc_str} | {sm['auprc']:.3f} | "
+                    f"{sm['precision']:.3f} | {sm['recall']:.3f} | {sm['accuracy']:.3f} |"
+                )
+
+        return "\n".join(lines) + "\n"
+
+    def execute_dry_run(self) -> None:
+        """Calculate and print resource estimates without making any API or model calls."""
+        verbalize = getattr(self.config.eval, "verbalize_answers", True)
+        examples, meta = load_benchmark(
+            dataset_name=self.dataset,
+            max_examples=self.max_examples,
+            seed=self.seed,
+            use_fixtures=self.use_fixtures,
+            verbalize_answers=verbalize,
+            return_metadata=True,
+        )
+        dev, test = split_dev_test(examples, dev_fraction=self.split_dev_fraction, seed=self.seed)
+        n_total = len(examples)
+        n_dev = len(dev)
+        n_test = len(test)
+
+        ce_calls = n_total if self.config.claim_extraction.method == "llm" else 0
+        est_claims_per_example = 3
+        judge_calls = (n_total * est_claims_per_example) if self.config.detectors.llm_judge.enabled else 0
+
+        # Cost accounting: OpenAI n=n is 1 API call; Anthropic & HF loop internally (n calls)
+        if "anthropic" in self.provider_name.lower() or "hf" in self.provider_name.lower():
+            sc_calls_per_sample = self.config.detectors.self_consistency.num_samples
+        else:
+            sc_calls_per_sample = 1
+
+        if "wikibio" in self.dataset.lower() or not self.config.detectors.self_consistency.enabled:
+            sc_calls = 0
+        else:
+            sc_calls = n_total * sc_calls_per_sample
+
+        total_calls = ce_calls + judge_calls + sc_calls
+        est_tokens = total_calls * 550
+
+        print("=" * 60)
+        print("[DRY RUN] HALLUCINATION DETECTION EVALUATION")
+        print("=" * 60)
+        print(f"Target Dataset:        {self.dataset} ({meta.get('data_source', 'unknown').upper()})")
+        print(f"Requested Examples:    {self.max_examples}")
+        print(f"Loaded Examples:       {n_total} ({n_dev} dev / {n_test} test)")
+        print(f"LLM Provider:          {self.provider_name} (Model: {self.model_name})")
+        print(f"Hard Call Budget:      {self.max_llm_calls or 'Unlimited'}")
+        print("-" * 60)
+        print("Detector Configuration:")
+        print(f"  • NLI Cross-Encoder: {'ENABLED (Local CPU)' if self.config.detectors.nli.enabled else 'DISABLED'}")
+        print(f"  • LLM-as-a-Judge:    {'ENABLED' if self.config.detectors.llm_judge.enabled else 'DISABLED'}")
+        print(f"  • Self-Consistency:  {'ENABLED' if self.config.detectors.self_consistency.enabled else 'DISABLED'} "
+              f"(Samples: {self.config.detectors.self_consistency.num_samples})")
+        print("-" * 60)
+        print("Estimated Resource Consumption:")
+        print(f"  • Claim Extraction:    {ce_calls:4d} calls")
+        print(f"  • LLM Judge:           {judge_calls:4d} calls (est. {est_claims_per_example} claims/resp)")
+        print(f"  • Self-Consistency:    {sc_calls:4d} calls (accounting: {sc_calls_per_sample} call/example for {self.provider_name})")
+        print("  ----------------------------------------")
+        print(f"  • Estimated LLM calls: {total_calls:4d} API calls")
+        print(f"  • Estimated tokens:    ~{est_tokens:,} tokens")
+        print("=" * 60)
+        print("Dry-run complete. No LLM API calls or models were executed.")
+        print("=" * 60)
+
+    def execute(self) -> Dict[str, Any]:
+        """Execute full evaluation workflow."""
+        if self.dry_run:
+            self.execute_dry_run()
+            return {}
+
+        # 1. Load benchmark examples
+        verbalize = getattr(self.config.eval, "verbalize_answers", True)
+        examples, meta = load_benchmark(
+            dataset_name=self.dataset,
+            max_examples=self.max_examples,
+            seed=self.seed,
+            use_fixtures=self.use_fixtures,
+            verbalize_answers=verbalize,
+            return_metadata=True,
+        )
+
+        # 2. Partition into dev and test splits strictly by group_id
+        dev_examples, test_examples = split_dev_test(
+            examples=examples,
+            dev_fraction=self.split_dev_fraction,
+            seed=self.seed,
+        )
+
+        # 3. Execute pipeline with caching and resume checks
+        records = self.run_pipeline_on_dataset(dev_examples, test_examples)
+
+        dev_records = [r for r in records if r["split"] == "dev"]
+
+        # 4. Select best detector aggregation strategies on dev split only
+        chosen_detector_aggs = self.select_detector_aggregations(dev_records)
+
+        # 5. Select best ensemble aggregation strategy on dev split only
+        chosen_ensemble_agg = self.select_ensemble_aggregation(dev_records, chosen_detector_aggs)
+
+        # 6. Train & select calibrator on dev split only
+        chosen_method, calibrator, _ = self.train_and_select_calibrator(dev_records, chosen_detector_aggs, chosen_ensemble_agg)
+
+        # 7. Evaluate on test split
+        results = self.evaluate_methods(
+            records=records,
+            calibrator=calibrator,
+            chosen_method=chosen_method,
+            chosen_detector_aggs=chosen_detector_aggs,
+            chosen_ensemble_agg=chosen_ensemble_agg,
+        )
+        results["data_source"] = meta.get("data_source", "fixture")
+
+        # 8. Save results.json and results.md
+        with open(self.results_json_path, "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=2)
+
+        md_content = self.generate_markdown_report(results)
+        with open(self.results_md_path, "w", encoding="utf-8") as f:
+            f.write(md_content)
+
+        # 9. Run Error Analysis
+        try:
+            from evaluation.error_analysis import generate_error_analysis
+            generate_error_analysis(
+                outputs_path=self.outputs_path,
+                out_path=self.out_dir / "error_analysis.md",
+                method=chosen_method,
+                threshold=results["methods"][chosen_method]["threshold"],
+            )
+        except Exception as e:
+            logger.warning("Error analysis generation failed: %s", e)
+
+        print("\n" + md_content)
+        return results
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Hallucination Detection Evaluation Runner")
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default="halueval_qa",
+        choices=["halueval_qa", "wikibio_gpt3", "truthful_qa"],
+        help="Benchmark dataset to evaluate.",
+    )
+    parser.add_argument(
+        "--max-examples",
+        type=int,
+        default=100,
+        help="Maximum number of examples to evaluate.",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Random seed for splitting and bootstrapping.",
+    )
+    parser.add_argument(
+        "--provider",
+        type=str,
+        default="mock",
+        choices=["mock", "openai", "anthropic", "hf_local"],
+        help="LLM provider for evaluation.",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help="Model name override (takes precedence over environment variables and defaults).",
+    )
+    parser.add_argument(
+        "--config",
+        type=str,
+        default=None,
+        help="Optional path to pipeline configuration YAML.",
+    )
+    parser.add_argument(
+        "--split-dev-fraction",
+        type=float,
+        default=0.3,
+        help="Fraction of examples reserved for dev split.",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=str,
+        default="evaluation_results",
+        help="Directory to save outputs and results.",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        default=True,
+        help="Resume from existing outputs.jsonl cache.",
+    )
+    parser.add_argument(
+        "--no-resume",
+        action="store_false",
+        dest="resume",
+        help="Do not resume; recompute from scratch.",
+    )
+    parser.add_argument(
+        "--use-fixtures",
+        action="store_true",
+        help="Force offline test fixtures instead of downloading from HuggingFace.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Calculate and print resource estimates without running any API calls or initializing providers.",
+    )
+    parser.add_argument(
+        "--install-calibrator",
+        action="store_true",
+        help="Copy trained dev calibrator to models/logistic_calibrator.joblib.",
+    )
+    parser.add_argument(
+        "--max-llm-calls",
+        type=int,
+        default=None,
+        help="Hard budget for LLM API calls. Halts evaluation early when reached.",
+    )
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        runner = EvaluationRunner(
+            dataset=args.dataset,
+            max_examples=args.max_examples,
+            seed=args.seed,
+            provider=args.provider,
+            model=args.model,
+            config_path=args.config,
+            split_dev_fraction=args.split_dev_fraction,
+            out_dir=args.out_dir,
+            resume=args.resume,
+            use_fixtures=args.use_fixtures,
+            dry_run=args.dry_run,
+            install_calibrator=args.install_calibrator,
+            max_llm_calls=args.max_llm_calls,
+        )
+        runner.execute()
+    except (ValueError, RuntimeError) as e:
+        logger.error("Configuration / Evaluation error: %s", e)
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

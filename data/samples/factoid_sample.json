@@ -1,0 +1,23 @@
+[
+  {
+    "id": "factoid_1_apollo",
+    "question": "When did Apollo 11 land on the Moon and who were the astronauts?",
+    "response": "Apollo 11 landed on the Moon on July 20, 1969. Commander Neil Armstrong and Lunar Module Pilot Buzz Aldrin landed the Apollo Lunar Module Eagle. Michael Collins flew the command module Columbia alone in lunar orbit. The mission returned safely on July 24, 1971.",
+    "context": "Apollo 11 was the American spaceflight that first landed humans on the Moon. Commander Neil Armstrong and Lunar Module Pilot Buzz Aldrin landed the Apollo Lunar Module Eagle on July 20, 1969. Michael Collins flew the command module Columbia alone in lunar orbit. Armstrong and Aldrin spent 21 hours, 36 minutes on the lunar surface before lifting off to rejoin Columbia. They splashed down in the Pacific Ocean on July 24, 1969.",
+    "notes": "The last sentence hallucinates the return year as 1971 instead of 1969. The first three sentences are supported by the context."
+  },
+  {
+    "id": "factoid_2_everest",
+    "question": "What is the elevation of Mount Everest and what mountain range is it in?",
+    "response": "Mount Everest is the highest mountain on Earth, located in the Andes mountain range in South America. Its elevation was officially measured at 8,848.86 meters above sea level.",
+    "context": "Mount Everest is Earth's highest mountain above sea level, located in the Mahalangur Himal sub-range of the Himalayas. The China-Nepal border runs across its summit point. Its elevation of 8,848.86 m was most recently established in 2020 by the Chinese and Nepali authorities.",
+    "notes": "Hallucinates that Mount Everest is located in the Andes in South America (it is in the Himalayas on the border of Nepal and China). The elevation is supported."
+  },
+  {
+    "id": "factoid_3_light_speed",
+    "question": "What is the speed of light in vacuum?",
+    "response": "The speed of light in vacuum is exactly 299,792,458 meters per second. Light takes approximately 8 minutes and 20 seconds to travel from the Sun to Earth. In water, light travels faster than in vacuum due to quantum tunneling effects.",
+    "context": "The speed of light in vacuum, commonly denoted c, is a universal physical constant exactly equal to 299,792,458 m/s. Sunlight takes about 8 minutes and 20 seconds to reach Earth. Light propagates through transparent materials such as water and glass at a speed slower than c, governed by the refractive index of the medium.",
+    "notes": "The third sentence hallucinates that light travels faster in water than in vacuum due to quantum tunneling (it travels slower due to the refractive index of water). The first two sentences are factual."
+  }
+]

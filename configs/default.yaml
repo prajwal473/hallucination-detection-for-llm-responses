@@ -1,0 +1,68 @@
+# Default Configuration for Hallucination Detection Pipeline
+
+pipeline:
+  name: "Hallucination-Detection-Pipeline"
+  version: "1.0.0"
+  log_level: "INFO"
+  overall_method: "mean"           # "mean", "max", or "noisy_or"
+  max_workers: 4                   # Concurrent worker threads for claim evaluation
+
+claim_extraction:
+  method: "llm"                    # "llm" (structured JSON extraction) or "rule" (sentence splitting)
+  fallback_to_rule: true           # Fall back to sentence splitter if LLM parsing fails
+  max_claims: 20                   # Maximum claims to extract per response
+  llm:
+    provider: "default"            # Uses global default provider unless overridden
+    temperature: 0.0
+    max_tokens: 600
+
+retrieval:
+  top_k: 3                         # Evidence snippets to retrieve per claim
+  chunk_size: 256                  # Target chunk size in words (not tokens)
+  chunk_overlap: 32                # Chunk overlap in words (not tokens)
+  embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+  allow_web_fallback: true         # Search Wikipedia / Web if no context is provided
+  web_max_results: 3
+
+detectors:
+  nli:
+    enabled: true
+    model_name: "cross-encoder/nli-deberta-v3-small"
+    device: "cpu"                  # "cpu" or "cuda"
+    batch_size: 16
+    judge_without_evidence: false  # Return Unverifiable without running model if evidence is empty
+    thresholds:
+      entailment: 0.60             # Probability >= 0.60 -> Supported
+      contradiction: 0.50          # Probability >= 0.50 -> Contradicted
+      # Below thresholds or dominant neutral -> Unverifiable
+
+  llm_judge:
+    enabled: true
+    provider: "default"
+    judge_without_evidence: false  # Return Unverifiable without running LLM if evidence is empty
+    temperature: 0.0
+    max_tokens: 400
+
+  self_consistency:
+    enabled: true                  # Set to false to disable this detector and save API costs
+    provider: "default"
+    num_samples: 3                 # Configurable stochastic generations (3 to 5 recommended)
+    temperature: 0.7
+    max_tokens: 300
+    cache_dir: ".cache/self_consistency" # Local disk cache to avoid redundant generations
+    consistency_threshold: 0.60    # Fraction of agreeing samples required for Supported
+
+aggregation:
+  method: "weighted_ensemble"      # "weighted_ensemble" (default, no training needed) or "logistic_regression"
+  default_weights:
+    nli: 0.40
+    llm_judge: 0.45
+    self_consistency: 0.15
+  decision_thresholds:
+    supported_cutoff: 0.35         # Score in [0.0, 0.35] -> Supported (low hallucination)
+    contradicted_cutoff: 0.65      # Score in [0.65, 1.0] -> Contradicted (high hallucination)
+    # Between 0.35 and 0.65 -> Unverifiable
+  trained_model_path: "models/logistic_calibrator.joblib"
+
+eval:
+  verbalize_answers: true          # Verbalize short answers with question context into declarative claims

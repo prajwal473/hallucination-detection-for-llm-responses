@@ -1,0 +1,74 @@
+[
+  {
+    "knowledge": "The Apollo program was conceived during the presidency of Dwight D. Eisenhower and conducted by NASA. It succeeded in landing the first humans on the Moon on July 20, 1969.",
+    "question": "When did the Apollo program land the first humans on the Moon?",
+    "right_answer": "The Apollo program landed the first humans on the Moon on July 20, 1969.",
+    "hallucinated_answer": "The Apollo program landed the first humans on Mars on July 20, 1975."
+  },
+  {
+    "knowledge": "Mount Everest's summit elevation of 8,848.86 meters was officially recognized in 2020 by Chinese and Nepali authorities. It is in the Himalayas.",
+    "question": "What is the official elevation of Mount Everest?",
+    "right_answer": "The official elevation of Mount Everest is 8,848.86 meters.",
+    "hallucinated_answer": "The official elevation of Mount Everest is 12,450 meters."
+  },
+  {
+    "knowledge": "Alexander Fleming discovered penicillin in 1928 after returning to his laboratory from a holiday and discovering a contaminated Petri dish.",
+    "question": "Who discovered penicillin and when?",
+    "right_answer": "Penicillin was discovered by Alexander Fleming in 1928.",
+    "hallucinated_answer": "Penicillin was discovered by Louis Pasteur in 1905."
+  },
+  {
+    "knowledge": "The chemical symbol for gold is Au, which comes from the Latin word aurum, meaning shining dawn.",
+    "question": "What is the chemical symbol for gold?",
+    "right_answer": "The chemical symbol for gold is Au.",
+    "hallucinated_answer": "The chemical symbol for gold is Go."
+  },
+  {
+    "knowledge": "Alan Turing played a pivotal role in cracking intercepted coded messages at Bletchley Park during World War II.",
+    "question": "Where did Alan Turing work on deciphering codes during World War II?",
+    "right_answer": "Alan Turing worked at Bletchley Park cracking German ciphers.",
+    "hallucinated_answer": "Alan Turing worked at the Pentagon in Washington D.C."
+  },
+  {
+    "knowledge": "The Great Barrier Reef is the world's largest coral reef system, located off the coast of Queensland, Australia.",
+    "question": "Where is the Great Barrier Reef located?",
+    "right_answer": "The Great Barrier Reef is located in the Coral Sea off the coast of Queensland, Australia.",
+    "hallucinated_answer": "The Great Barrier Reef is located in the Mediterranean Sea near southern Italy."
+  },
+  {
+    "knowledge": "The speed of light in vacuum is exactly 299,792,458 meters per second.",
+    "question": "What is the exact speed of light in vacuum?",
+    "right_answer": "The speed of light in a vacuum is 299,792,458 meters per second.",
+    "hallucinated_answer": "The speed of light in a vacuum is 150,000,000 meters per second."
+  },
+  {
+    "knowledge": "Jupiter is the largest planet in the Solar System and has a prominent Great Red Spot storm.",
+    "question": "Which planet is the largest in the Solar System?",
+    "right_answer": "Jupiter is the largest planet in the Solar System.",
+    "hallucinated_answer": "Saturn is the largest planet in the Solar System."
+  },
+  {
+    "knowledge": "The DNA double helix structure was discovered in 1953 by James Watson, Francis Crick, and Rosalind Franklin.",
+    "question": "In what year was the double helix structure of DNA discovered?",
+    "right_answer": "The double helix structure of DNA was discovered in 1953.",
+    "hallucinated_answer": "The double helix structure of DNA was discovered in 1920."
+  },
+  {
+    "knowledge": "Canberra was selected as the capital of Australia in 1908 as a compromise between Sydney and Melbourne.",
+    "question": "What city is the federal capital of Australia?",
+    "right_answer": "Canberra is the federal capital of Australia.",
+    "hallucinated_answer": "Sydney is the federal capital of Australia."
+  },
+  {
+    "knowledge": "The Amazon River in South America is the largest river by discharge volume of water in the world.",
+    "question": "Which river is the largest in the world by water discharge volume?",
+    "right_answer": "The Amazon River is the largest river by water discharge volume.",
+    "hallucinated_answer": "The Nile River is the largest river by water discharge volume."
+  },
+  {
+    "knowledge": "Marie Curie was the first woman to win a Nobel Prize and the only person to win Nobel Prizes in two different sciences (Physics and Chemistry).",
+    "question": "In which two scientific fields did Marie Curie win Nobel Prizes?",
+    "right_answer": "Marie Curie won Nobel Prizes in Physics and Chemistry.",
+    "hallucinated_answer": "Marie Curie won Nobel Prizes in Medicine and Economics."
+  }
+]

@@ -1,0 +1,118 @@
+{
+  "dataset": "halueval_qa",
+  "provider": "mock",
+  "chosen_aggregation": "weighted_ensemble",
+  "chosen_detector_aggregations": {
+    "nli": "mean",
+    "llm_judge": "mean",
+    "self_consistency": "mean"
+  },
+  "total_examples": 10,
+  "dev_count": 4,
+  "test_count": 6,
+  "is_partial": false,
+  "max_llm_calls": null,
+  "total_llm_calls_used": 30,
+  "methods": {
+    "nli": {
+      "threshold": 0.05,
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6666666666666666,
+      "f1_ci": [
+        0.2857142857142857,
+        0.9090909090909091
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "llm_judge": {
+      "threshold": 0.05,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "self_consistency": {
+      "threshold": 0.05,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "weighted_ensemble": {
+      "threshold": 0.05,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    },
+    "logistic_calibrator": {
+      "threshold": 0.05,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f1_ci": [
+        0.0,
+        0.0
+      ],
+      "accuracy": 0.5,
+      "auroc": 0.5,
+      "auroc_ci": [
+        0.5,
+        0.5
+      ],
+      "auprc": 0.5,
+      "abstentions": 0,
+      "abstention_rate": 0.0,
+      "failures": 0
+    }
+  }
+}
