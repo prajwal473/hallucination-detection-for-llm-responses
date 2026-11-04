@@ -624,8 +624,8 @@ def test_gemini_permanent_errors_one_attempt(monkeypatch):
     with pytest.raises(ProviderError) as exc_quota:
         prov_quota.generate("test")
     assert calls_quota == 1
-    assert "Gemini daily request quota exhausted" in str(exc_quota.value)
-    assert "https://aistudio.google.com/" in str(exc_quota.value)
+    assert "Gemini daily free-tier quota exhausted for gemini-2.5-flash" in str(exc_quota.value)
+    assert "try another model or tomorrow" in str(exc_quota.value)
 
 
 def test_gemini_transient_errors_three_attempts(monkeypatch):
@@ -845,6 +845,115 @@ def test_gemini_throttler_in_generate_samples_and_threads(monkeypatch):
         concurrent.futures.wait(futures)
 
     assert acquire_calls == 4
+
+
+def test_gemini_exact_429_quota_id_perday_and_delay_cap(monkeypatch):
+    """Verify Gemini error classification:
+    1. Checks quotaId/message for 'PerDay' / 'per day' FIRST => 1 attempt, no sleep, clear ProviderError.
+    2. Parsed retry delay exceeding 120s => raises ProviderError without sleeping.
+    3. Per-minute 429 with retryDelay <= 120s => retries with backoff.
+    """
+    from src.llm.base import ProviderError
+    from src.llm.gemini_provider import GeminiProvider
+
+    sleep_calls: List[float] = []
+
+    def mock_sleep(d: float):
+        sleep_calls.append(d)
+
+    monkeypatch.setattr("time.sleep", mock_sleep)
+
+    # 1. Exact 429 text with quotaId: 'GenerateRequestsPerDayPerProjectPerModel' and retryDelay: '75200s'
+    calls_daily = 0
+    class ClientExactDaily:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_daily
+                calls_daily += 1
+                err = Exception(
+                    "429 RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Generate Content API requests per day' "
+                    "and limit 'GenerateRequestsPerDayPerProjectPerModel' of service 'generativelanguage.googleapis.com' "
+                    "[quotaId: 'GenerateRequestsPerDayPerProjectPerModel', retryDelay: '75200s']"
+                )
+                err.status_code = 429
+                raise err
+
+    prov_daily = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientExactDaily())
+    with pytest.raises(ProviderError) as exc_daily:
+        prov_daily.generate("test")
+
+    # daily => 1 attempt, NO sleep
+    assert calls_daily == 1
+    assert len(sleep_calls) == 0
+    expected_msg = (
+        "Gemini daily free-tier quota exhausted for gemini-2.5-flash; "
+        "resets in ~21h; try another model or tomorrow"
+    )
+    assert str(exc_daily.value) == expected_msg
+
+    # 2. Parsed retry delay exceeds 120s cap => raise ProviderError instead of sleeping
+    calls_capped = 0
+    class ClientDelayCap:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_capped
+                calls_capped += 1
+                err = Exception("429 RESOURCE_EXHAUSTED: Rate limit exceeded. [retryDelay: '250s']")
+                err.status_code = 429
+                raise err
+
+    prov_capped = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientDelayCap())
+    with pytest.raises(ProviderError) as exc_capped:
+        prov_capped.generate("test")
+
+    assert calls_capped == 1
+    assert len(sleep_calls) == 0
+    assert "exceeds" in str(exc_capped.value).lower() or "quota exhausted" in str(exc_capped.value).lower()
+
+    # 3. Per-minute 429 (retryDelay <= 120s) => transient retry
+    calls_pm = 0
+    class ClientPerMinute:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_pm
+                calls_pm += 1
+                if calls_pm == 1:
+                    err = Exception(
+                        "429 RESOURCE_EXHAUSTED: Quota exceeded for quotaId: 'GenerateRequestsPerMinutePerProjectPerModel' "
+                        "[retryDelay: '10s']"
+                    )
+                    err.status_code = 429
+                    raise err
+                return type("Resp", (), {"text": "recovered_pm", "usage_metadata": None})()
+
+    prov_pm = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientPerMinute())
+    res_pm = prov_pm.generate("test")
+    assert res_pm == "recovered_pm"
+    assert calls_pm == 2
+    assert len(sleep_calls) == 1
+    assert 10.0 <= sleep_calls[0] <= 12.0
+
+
+def test_none_llm_provider():
+    """Verify NoneLLMProvider raises on any generate call and factory resolves it."""
+    from src.llm.base import NoneLLMProvider
+    from src.llm.factory import get_llm_provider
+
+    prov = get_llm_provider("none")
+    assert isinstance(prov, NoneLLMProvider)
+    assert prov.provider_name == "none"
+
+    with pytest.raises(RuntimeError) as exc1:
+        prov.generate("prompt")
+    assert "NLI-only, no LLM" in str(exc1.value)
+
+    with pytest.raises(RuntimeError) as exc2:
+        prov.generate_samples("prompt", n=2)
+    assert "NLI-only, no LLM" in str(exc2.value)
+
 
 
 

@@ -36,6 +36,10 @@ def get_llm_provider(
     if selected == "mock":
         return MockLLMProvider()
 
+    if selected == "none":
+        from src.llm.base import NoneLLMProvider
+        return NoneLLMProvider(model=model)
+
     if selected == "openai":
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:

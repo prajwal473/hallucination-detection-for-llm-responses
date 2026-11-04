@@ -106,3 +106,32 @@ class BaseLLMProvider(ABC):
 
         data = json.loads(cleaned)
         return response_model.model_validate(data)
+
+
+class NoneLLMProvider(BaseLLMProvider):
+    """Null LLM provider for NLI-only evaluation without LLM calls."""
+
+    provider_name: str = "none"
+
+    def __init__(self, model: Optional[str] = "none") -> None:
+        self.model = model or "none"
+        self._thread_local = threading.local()
+
+    def generate(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.0,
+        max_tokens: int = 500,
+    ) -> str:
+        raise RuntimeError("No LLM calls allowed when provider is 'none' (NLI-only, no LLM).")
+
+    def generate_samples(
+        self,
+        prompt: str,
+        n: int = 3,
+        temperature: float = 0.7,
+        max_tokens: int = 300,
+    ) -> List[str]:
+        raise RuntimeError("No LLM calls allowed when provider is 'none' (NLI-only, no LLM).")
+

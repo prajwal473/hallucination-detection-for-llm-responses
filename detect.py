@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         type=str,
-        choices=["mock", "openai", "anthropic", "gemini", "hf_local"],
+        choices=["mock", "openai", "anthropic", "gemini", "hf_local", "none"],
         default=None,
         help="Override the LLM provider (default: from config / DEFAULT_LLM_PROVIDER).",
     )
@@ -293,6 +293,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         config = load_config(args.config)
         if args.provider:
             config.default_llm_provider = args.provider
+        if config.default_llm_provider == "none":
+            config.claim_extraction.method = "rule"
+            config.detectors.llm_judge.enabled = False
+            config.detectors.self_consistency.enabled = False
+            config.retrieval.backend = "numpy"
         if args.no_web:
             config.retrieval.allow_web_fallback = False
         if args.no_self_consistency:

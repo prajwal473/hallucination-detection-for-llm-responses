@@ -85,6 +85,8 @@ def resolve_model_name(provider: str, model_arg: Optional[str] = None, config: O
         if config and hasattr(config, "claim_extraction") and config.claim_extraction.llm.model:
             return config.claim_extraction.llm.model
         return "Qwen/Qwen2.5-0.5B-Instruct"
+    elif p == "none":
+        return "none"
     else:  # mock
         return "default"
 
@@ -349,6 +351,10 @@ class EvaluationRunner:
         self.config = load_config(config_path)
         self.config.default_llm_provider = provider
         self.config.retrieval.backend = "numpy"
+        if provider == "none":
+            self.config.claim_extraction.method = "rule"
+            self.config.detectors.llm_judge.enabled = False
+            self.config.detectors.self_consistency.enabled = False
         if no_self_consistency:
             self.config.detectors.self_consistency.enabled = False
         if no_judge:
@@ -1073,15 +1079,21 @@ class EvaluationRunner:
         else:
             cost_str = "unknown"
 
-        if tot_t is None:
-            token_str = "unknown"
+        if results.get("provider") == "none":
+            prov_model_line = "- **Provider / Model**: `none` (NLI-only, no LLM)"
+            token_str = "0 tokens (NLI-only, no LLM)"
+            cost_str = "$0.0000"
         else:
-            sim_label = " simulated" if results.get("provider") == "mock" else ""
-            token_str = f"{tot_t:,}{sim_label} tokens ({p_t:,} prompt, {c_t:,} completion)"
+            prov_model_line = f"- **Provider / Model**: `{results['provider']}` / `{results.get('model', 'default')}`"
+            if tot_t is None:
+                token_str = "unknown"
+            else:
+                sim_label = " simulated" if results.get("provider") == "mock" else ""
+                token_str = f"{tot_t:,}{sim_label} tokens ({p_t:,} prompt, {c_t:,} completion)"
 
         lines = [
             f"# Evaluation Results: {results['dataset'].upper()}",
-            f"- **Provider / Model**: `{results['provider']}` / `{results.get('model', 'default')}`",
+            prov_model_line,
             f"- **Data Source**: `{results.get('data_source', 'fixture').upper()}`",
             f"- **Chosen Method**: `{results['chosen_aggregation']}`",
             f"- **Samples**: {results['total_examples']} total ({results['dev_count']} dev / {results['test_count']} test)",
@@ -1236,8 +1248,15 @@ class EvaluationRunner:
         else:
             sc_calls = n_total * sc_calls_per_sample
 
-        total_calls = ce_calls + judge_calls + sc_calls
-        est_tokens = total_calls * 550
+        if self.provider_name == "none":
+            ce_calls = 0
+            judge_calls = 0
+            sc_calls = 0
+            total_calls = 0
+            est_tokens = 0
+        else:
+            total_calls = ce_calls + judge_calls + sc_calls
+            est_tokens = total_calls * 550
 
         print("=" * 60)
         print("[DRY RUN] HALLUCINATION DETECTION EVALUATION")
@@ -1267,7 +1286,8 @@ class EvaluationRunner:
         print(f"  • LLM Judge:           {judge_calls:4d} calls (est. {est_claims_per_example:.1f} claims/resp)")
         print(f"  • Self-Consistency:    {sc_calls:4d} calls (accounting: {sc_calls_per_sample} call/example for {self.provider_name})")
         print("  ----------------------------------------")
-        print(f"  • Estimated LLM calls: {total_calls:4d} API calls")
+        calls_label = f"{total_calls:4d} API calls (NLI-only, no LLM)" if self.provider_name == "none" else f"{total_calls:4d} API calls"
+        print(f"  • Estimated LLM calls: {calls_label}")
         print(f"  • Estimated tokens:    ~{est_tokens:,} tokens")
         print("=" * 60)
         print("Dry-run complete. No LLM API calls or models were executed.")
@@ -1394,7 +1414,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         type=str,
         default="mock",
-        choices=["mock", "openai", "anthropic", "gemini", "hf_local"],
+        choices=["mock", "openai", "anthropic", "gemini", "hf_local", "none"],
         help="LLM provider for evaluation.",
     )
     parser.add_argument(

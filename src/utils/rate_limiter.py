@@ -85,6 +85,19 @@ def extract_error_text(exc: BaseException) -> str:
     return " ".join(parts).lower()
 
 
+def extract_quota_id(exc: BaseException) -> Optional[str]:
+    """Extract quota ID from exception attributes, response, or error text."""
+    for attr in ("quota_id", "quotaId"):
+        val = getattr(exc, attr, None)
+        if val:
+            return str(val)
+    err_text = extract_error_text(exc)
+    m = re.search(r"quotaId['\":\s]+([a-zA-Z0-9_\-\.]+)", err_text, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    return None
+
+
 def extract_retry_delay(exc: BaseException) -> Optional[float]:
     """Extract retry delay seconds from exception attributes, response headers, or message text."""
     # 1. Attributes
@@ -93,9 +106,15 @@ def extract_retry_delay(exc: BaseException) -> Optional[float]:
         if isinstance(val, (int, float)) and val > 0:
             return float(val)
         if isinstance(val, str):
-            m = re.search(r"(\d+(?:\.\d+)?)", val)
+            m = re.search(r"(\d+(?:\.\d+)?)\s*([a-zA-Z]*)", val)
             if m:
-                return float(m.group(1))
+                num = float(m.group(1))
+                unit = m.group(2).lower()
+                if unit.startswith("h"):
+                    return num * 3600.0
+                elif unit.startswith("m") and not unit.startswith("ms"):
+                    return num * 60.0
+                return num
 
     # 2. Response headers if present
     resp = getattr(exc, "response", None)
@@ -109,19 +128,25 @@ def extract_retry_delay(exc: BaseException) -> Optional[float]:
                 except ValueError:
                     pass
 
-    # 3. Message text patterns (e.g. 'retry after 43.5s', 'retryDelay: 20s')
+    # 3. Message text patterns (e.g. 'retry after 43.5s', 'retryDelay: 20s', 'retryDelay: "75200s"')
     err_text = extract_error_text(exc)
     patterns = [
-        r"retry\s*after\s*(\d+(?:\.\d+)?)\s*s?",
-        r"retrydelay['\":\s]+(\d+(?:\.\d+)?)",
-        r"please\s*retry\s*after\s*(\d+(?:\.\d+)?)",
-        r"wait\s*(\d+(?:\.\d+)?)\s*s\b",
+        r"retry\s*after\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)",
+        r"retrydelay['\":\s]+(\d+(?:\.\d+)?)\s*([a-zA-Z]*)",
+        r"please\s*retry\s*after\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)",
+        r"wait\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)",
     ]
     for pat in patterns:
-        m = re.search(pat, err_text)
+        m = re.search(pat, err_text, re.IGNORECASE)
         if m:
             try:
-                return float(m.group(1))
+                num = float(m.group(1))
+                unit = m.group(2).lower()
+                if unit.startswith("h"):
+                    return num * 3600.0
+                elif unit.startswith("m") and not unit.startswith("ms"):
+                    return num * 60.0
+                return num
             except ValueError:
                 pass
 
@@ -131,18 +156,19 @@ def extract_retry_delay(exc: BaseException) -> Optional[float]:
 def classify_permanent_error(
     exc: BaseException,
     provider_name: str = "OpenAI",
+    model: Optional[str] = None,
 ) -> Optional[str]:
     """Classify whether an exception is a permanent, non-retryable provider error.
 
     Permanent errors:
+      - QuotaId / message for "PerDay" / "per day" (Gemini daily free-tier quota)
+      - Retry delay exceeding 120s cap
       - HTTP 401 / 403 (Authentication/Authorization)
       - HTTP 400 (Bad request / INVALID_ARGUMENT)
-      - Per-day quota exhaustion (PerDay / requests_per_day / daily quota)
       - General quota exhaustion for OpenAI/Anthropic (insufficient_quota / no credits)
 
     Transient errors (NEVER permanent):
-      - PerMinute / requests_per_minute rate limits
-      - Any error with retryDelay / retry-after
+      - PerMinute / requests_per_minute rate limits with retryDelay <= 120s
       - 5xx / 503 / UNAVAILABLE
       - Timeouts and connection errors
 
@@ -176,7 +202,66 @@ def classify_permanent_error(
         provider_label = "OpenAI"
         billing_url = "https://platform.openai.com/account/billing"
 
-    # Per-minute rate limits and retryDelay indicators are ALWAYS transient
+    # Resolve model for messages
+    model_str = model
+    if not model_str:
+        m_match = re.search(r"models/([a-zA-Z0-9_\-\.]+)", err_text, re.IGNORECASE)
+        if m_match:
+            model_str = m_match.group(1)
+        else:
+            m_match2 = re.search(r"\b(gemini-[a-zA-Z0-9_\-\.]+)", err_text, re.IGNORECASE)
+            if m_match2:
+                model_str = m_match2.group(1)
+    if not model_str:
+        model_str = "gemini" if is_gemini else provider_label.lower()
+
+    quota_id = extract_quota_id(exc) or ""
+    quota_combined = f"{quota_id} {err_text}".lower()
+
+    # 1. Check quotaId / message for "PerDay" / "per day" FIRST!
+    daily_quota_indicators = (
+        "perday",
+        "per day",
+        "requests_per_day",
+        "requests per day",
+        "daily quota",
+        "daily limit",
+    )
+    if any(ind in quota_combined for ind in daily_quota_indicators):
+        if is_gemini:
+            delay_sec = extract_retry_delay(exc)
+            if delay_sec is not None:
+                if delay_sec >= 3600:
+                    delay_str = f"{int(round(delay_sec / 3600))}h"
+                elif delay_sec >= 60:
+                    delay_str = f"{int(round(delay_sec / 60))}m"
+                else:
+                    delay_str = f"{int(delay_sec)}s"
+            else:
+                delay_str = "24h"
+            return (
+                f"Gemini daily free-tier quota exhausted for {model_str}; "
+                f"resets in ~{delay_str}; try another model or tomorrow"
+            )
+        return f"{provider_label} daily quota exhausted: check quotas or upgrade at {billing_url}"
+
+    # 2. Cap any parsed retry delay at 120s; if a delay exceeds the cap, raise ProviderError instead of sleeping
+    parsed_delay = extract_retry_delay(exc)
+    if parsed_delay is not None and parsed_delay > 120.0:
+        if is_gemini:
+            if parsed_delay >= 3600:
+                d_str = f"{int(round(parsed_delay / 3600))}h"
+            elif parsed_delay >= 60:
+                d_str = f"{int(round(parsed_delay / 60))}m"
+            else:
+                d_str = f"{int(parsed_delay)}s"
+            return (
+                f"Gemini daily free-tier quota exhausted for {model_str}; "
+                f"resets in ~{d_str}; try another model or tomorrow"
+            )
+        return f"{provider_label} retry delay of {parsed_delay:.0f}s exceeds maximum cap (120s)"
+
+    # 3. Per-minute rate limits and retryDelay <= 120s indicators are ALWAYS transient
     per_minute_indicators = (
         "perminute",
         "per minute",
@@ -186,27 +271,10 @@ def classify_permanent_error(
         "retry-after",
         "retry after",
     )
-    if any(ind in err_text for ind in per_minute_indicators):
+    if any(ind in quota_combined for ind in per_minute_indicators):
         return None
 
-    # 1. Daily quota exhaustion (Gemini & multi-tier): per day, requests_per_day, daily quota
-    daily_quota_keywords = (
-        "per day",
-        "perday",
-        "requests_per_day",
-        "daily quota",
-        "daily limit",
-        "requests per day",
-    )
-    if any(kw in err_text for kw in daily_quota_keywords):
-        if is_gemini:
-            return (
-                "Gemini daily request quota exhausted (PerDay limit reached on Google AI Studio). "
-                "Quota resets tomorrow or upgrade to paid tier at https://aistudio.google.com/"
-            )
-        return f"{provider_label} daily quota exhausted: check quotas or upgrade at {billing_url}"
-
-    # General quota exhaustion (OpenAI / Anthropic): 429 with quota message or explicit keywords
+    # 4. General quota exhaustion (OpenAI / Anthropic): 429 with quota message or explicit keywords
     quota_keywords = (
         "insufficient_quota",
         "no credits",
@@ -215,14 +283,9 @@ def classify_permanent_error(
         "exceeded your current quota",
     )
     if any(kw in err_text for kw in quota_keywords):
-        if is_gemini:
-            return (
-                "Gemini daily request quota exhausted (PerDay limit reached on Google AI Studio). "
-                "Quota resets tomorrow or upgrade to paid tier at https://aistudio.google.com/"
-            )
         return f"{provider_label} quota exhausted: add credits at {billing_url}"
 
-    # 2. Authentication / Authorization: 401 or 403 or PERMISSION_DENIED / API_KEY_INVALID
+    # 5. Authentication / Authorization: 401 or 403 or PERMISSION_DENIED / API_KEY_INVALID
     auth_keywords = (
         "invalid api key",
         "unauthorized",
@@ -230,22 +293,18 @@ def classify_permanent_error(
         "forbidden",
         "api_key_invalid",
         "permission_denied",
+        "authentication",
     )
-    if (
-        status_code in (401, 403)
-        or "authenticationerror" in exc_type
-        or "permissiondeniederror" in exc_type
-        or any(k in err_text for k in auth_keywords)
-    ):
+    if status_code in (401, 403) or any(kw in err_text for kw in auth_keywords):
         return f"{provider_label} authentication/authorization error: {exc}"
 
-    # 3. Bad Request: 400 or INVALID_ARGUMENT
-    if (
-        status_code == 400
-        or "badrequesterror" in exc_type
-        or "invalid_argument" in err_text
-        or ("bad request" in err_text and ("400" in err_text or status_code is None))
-    ):
+    # 6. Bad Request: 400 or INVALID_ARGUMENT (non-retryable client error)
+    bad_req_keywords = (
+        "invalid_argument",
+        "bad request",
+        "model_not_found",
+    )
+    if status_code == 400 or any(kw in err_text for kw in bad_req_keywords):
         return f"{provider_label} bad request error: {exc}"
 
     return None
@@ -364,6 +423,7 @@ def with_retry(
 
             # Determine provider name if possible
             provider_name = "OpenAI"
+            model_name = None
             if args:
                 first_arg = args[0]
                 provider_name = getattr(
@@ -371,13 +431,14 @@ def with_retry(
                     "provider_name",
                     getattr(first_arg, "__class__", type(first_arg)).__name__,
                 )
+                model_name = getattr(first_arg, "model", None) or getattr(first_arg, "model_name", None)
 
             while True:
                 try:
                     return func(*args, **kwargs)
                 except BaseException as e:
                     # 1. Check permanent error first: NEVER retry permanent errors
-                    perm_msg = classify_permanent_error(e, provider_name=provider_name)
+                    perm_msg = classify_permanent_error(e, provider_name=provider_name, model=model_name)
                     if perm_msg is not None:
                         logger.error("Permanent provider error: %s", perm_msg)
                         if isinstance(e, ProviderError):
@@ -414,14 +475,18 @@ def with_retry(
                         )
                         raise
 
-                    # Check for explicit retryDelay in error message/headers
+                    # Check for explicit retryDelay in error message/headers (capped at 120s)
                     parsed_delay = extract_retry_delay(e)
                     if parsed_delay is not None:
-                        sleep_time = parsed_delay + (random.uniform(0.5, 1.5) if jitter else 0.0)
+                        if parsed_delay > 120.0:
+                            raise ProviderError(
+                                f"Retry delay of {parsed_delay:.0f}s exceeds maximum cap (120s)"
+                            )
+                        sleep_time = min(parsed_delay, 120.0) + (random.uniform(0.5, 1.5) if jitter else 0.0)
                     else:
                         if is_503 and attempt == 1 and delay < 2.0:
                             delay = 2.0
-                        sleep_time = min(delay, effective_max_delay)
+                        sleep_time = min(delay, effective_max_delay, 120.0)
                         if jitter:
                             sleep_time = sleep_time * (0.5 + random.random())
 

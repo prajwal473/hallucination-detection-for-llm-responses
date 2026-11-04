@@ -1326,6 +1326,69 @@ def test_no_self_consistency_and_no_judge_flags_and_na_dev_auroc(tmp_path, capsy
     assert "Dev AUROC: n/a" in captured.out
 
 
+def test_provider_none_evaluation_and_dry_run(tmp_path, capsys):
+    """Verify --provider none enforces rule extraction, numpy backend, no LLM,
+    shows 0 LLM calls in dry-run, and outputs 'NLI-only, no LLM' in results.md."""
+    from evaluation.evaluate import EvaluationRunner, build_parser
+    from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+
+    # 1. Test CLI parsing includes 'none'
+    parser = build_parser()
+    args = parser.parse_args(["--provider", "none", "--dataset", "halueval_qa"])
+    assert args.provider == "none"
+
+    # 2. Dry-run test: shows 0 LLM calls and NLI-only note
+    runner_dry = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="none",
+        out_dir=str(tmp_path / "dry_out"),
+        dry_run=True,
+        use_fixtures=True,
+    )
+    res_dry = runner_dry.execute()
+    assert res_dry == {}
+    captured = capsys.readouterr()
+    assert "Estimated LLM calls:    0 API calls (NLI-only, no LLM)" in captured.out
+    assert "LLM Provider:          none (Model: none)" in captured.out
+
+    # 3. Execution test with injected fake embedder + fake NLI for speed & socket isolation
+    eval_dir = tmp_path / "eval_none"
+    fake_embedder = DeterministicOfflineEmbedder()
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="none",
+        out_dir=str(eval_dir),
+        resume=False,
+        use_fixtures=True,
+        embedder=fake_embedder,
+        nli_predict_fn=default_offline_nli_predict,
+    )
+
+    # Verify configuration: rule extraction, numpy backend, judge/self-consistency disabled
+    assert runner.config.claim_extraction.method == "rule"
+    assert runner.config.retrieval.backend == "numpy"
+    assert runner.config.detectors.llm_judge.enabled is False
+    assert runner.config.detectors.self_consistency.enabled is False
+    assert runner.config.detectors.nli.enabled is True
+
+    results = runner.execute()
+
+    # Zero LLM calls made
+    assert results["total_llm_calls_used"] == 0
+    assert results["provider"] == "none"
+
+    # results.md contains 'NLI-only, no LLM'
+    md_content = runner.results_md_path.read_text(encoding="utf-8")
+    assert "NLI-only, no LLM" in md_content
+    assert "- **Provider / Model**: `none` (NLI-only, no LLM)" in md_content
+    assert "0 tokens (NLI-only, no LLM)" in md_content
+
+
+
 
 
 
