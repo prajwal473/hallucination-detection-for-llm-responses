@@ -17,6 +17,17 @@ class LLMConfig(BaseModel):
     model: Optional[str] = None
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=500, gt=0)
+    max_requests_per_minute: Optional[int] = Field(
+        default=None,
+        description="Optional requests-per-minute throttle. None or <= 0 disables throttling.",
+    )
+
+
+class GlobalLLMConfig(BaseModel):
+    max_requests_per_minute: Optional[int] = Field(
+        default=None,
+        description="Optional global requests-per-minute throttle (e.g. 15 for Gemini free tier).",
+    )
 
 
 class ClaimExtractionConfig(BaseModel):
@@ -128,6 +139,7 @@ class ModelPricing(BaseModel):
 class AppConfig(BaseModel):
     pipeline: PipelineMetaConfig = Field(default_factory=PipelineMetaConfig)
     default_llm_provider: str = Field(default="mock")
+    llm: GlobalLLMConfig = Field(default_factory=GlobalLLMConfig)
     claim_extraction: ClaimExtractionConfig = Field(default_factory=ClaimExtractionConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     detectors: DetectorsConfig = Field(default_factory=DetectorsConfig)

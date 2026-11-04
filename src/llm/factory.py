@@ -16,13 +16,15 @@ def get_llm_provider(
     provider_name: Optional[str] = None,
     model: Optional[str] = None,
     allow_mock_fallback: bool = True,
+    max_requests_per_minute: Optional[int] = None,
 ) -> BaseLLMProvider:
     """Create an LLM provider based on name or environment setting with lazy loading.
 
     Args:
-        provider_name: 'mock', 'openai', 'anthropic', 'hf_local', or 'default'.
+        provider_name: 'mock', 'openai', 'anthropic', 'gemini', 'hf_local', or 'default'.
         model: Specific model name to override the provider default.
         allow_mock_fallback: If True, falls back to MockLLMProvider when API keys are missing.
+        max_requests_per_minute: Optional requests-per-minute throttle ceiling.
 
     Returns:
         An instance of BaseLLMProvider.
@@ -57,6 +59,22 @@ def get_llm_provider(
             raise ValueError("ANTHROPIC_API_KEY environment variable is required for Anthropic provider.")
         from src.llm.anthropic_provider import AnthropicProvider
         return AnthropicProvider(api_key=api_key, model=model)
+
+    if selected == "gemini":
+        api_key = os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            if allow_mock_fallback:
+                logger.warning(
+                    "GEMINI_API_KEY not found. Falling back to MockLLMProvider for offline execution."
+                )
+                return MockLLMProvider()
+            raise ValueError("GEMINI_API_KEY environment variable is required for Gemini provider.")
+        from src.llm.gemini_provider import GeminiProvider
+        return GeminiProvider(
+            api_key=api_key,
+            model=model,
+            max_requests_per_minute=max_requests_per_minute,
+        )
 
     if selected == "hf_local":
         from src.llm.hf_local_provider import HFLocalProvider

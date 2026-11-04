@@ -68,6 +68,16 @@ def resolve_model_name(provider: str, model_arg: Optional[str] = None, config: O
         if config and hasattr(config, "claim_extraction") and config.claim_extraction.llm.model:
             return config.claim_extraction.llm.model
         return "claude-haiku-5-5"
+    elif p == "gemini":
+        env_val = os.environ.get("GEMINI_MODEL")
+        if env_val and env_val.strip():
+            return env_val.strip()
+        if config and hasattr(config, "claim_extraction") and config.claim_extraction.llm.model:
+            return config.claim_extraction.llm.model
+        raise ValueError(
+            "GEMINI_MODEL environment variable or --model flag must be set for Gemini provider. "
+            "No default model is assumed. Please set GEMINI_MODEL."
+        )
     elif p == "hf_local":
         env_val = os.environ.get("HF_MODEL_NAME")
         if env_val and env_val.strip():
@@ -375,7 +385,13 @@ class EvaluationRunner:
 
         # Strict provider initialization: never silently fall back to mock when non-mock is requested
         allow_mock = (provider == "mock")
-        base_llm = get_llm_provider(provider, allow_mock_fallback=allow_mock)
+        rpm = getattr(self.config.llm, "max_requests_per_minute", None)
+        base_llm = get_llm_provider(
+            provider,
+            model=self.model_name,
+            allow_mock_fallback=allow_mock,
+            max_requests_per_minute=rpm,
+        )
         self.counting_llm = CallCountingLLMProvider(base_llm, max_calls=max_llm_calls)
 
         # Configure embedder and offline NLI prediction:
@@ -1327,7 +1343,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         type=str,
         default="mock",
-        choices=["mock", "openai", "anthropic", "hf_local"],
+        choices=["mock", "openai", "anthropic", "gemini", "hf_local"],
         help="LLM provider for evaluation.",
     )
     parser.add_argument(

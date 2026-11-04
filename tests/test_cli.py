@@ -77,6 +77,17 @@ def test_cli_missing_api_key_exits_code_2(monkeypatch):
     assert code == 2
 
 
+def test_cli_gemini_missing_api_key_exits_code_2(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    code = main([
+        "--question", "Where is Paris?",
+        "--response", "Paris is in France.",
+        "--provider", "gemini",
+        "--no-web",
+    ])
+    assert code == 2
+
+
 def test_cli_json_output_validates_schema(capsys):
     argv = [
         "--question", "What is the capital of France?",

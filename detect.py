@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         type=str,
-        choices=["mock", "openai", "anthropic", "hf_local"],
+        choices=["mock", "openai", "anthropic", "gemini", "hf_local"],
         default=None,
         help="Override the LLM provider (default: from config / DEFAULT_LLM_PROVIDER).",
     )
@@ -300,8 +300,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         target_provider = config.default_llm_provider
         allow_mock = (target_provider == "mock")
+        rpm = getattr(config.llm, "max_requests_per_minute", None)
         try:
-            llm_provider = get_llm_provider(target_provider, allow_mock_fallback=allow_mock)
+            llm_provider = get_llm_provider(
+                target_provider,
+                allow_mock_fallback=allow_mock,
+                max_requests_per_minute=rpm,
+            )
         except (ValueError, Exception) as pe:
             from src.llm.base import ProviderError
             if isinstance(pe, (ValueError, ProviderError)):

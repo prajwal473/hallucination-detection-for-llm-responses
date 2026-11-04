@@ -1,4 +1,4 @@
-"""Rate limiting, error classification, and exponential backoff retry utility."""
+"""Rate limiting, error classification, RPM throttling, and exponential backoff retry utility."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import functools
 import logging
 import random
 import socket
+import threading
 import time
 from typing import Any, Callable, Optional, Sequence, Tuple, Type, TypeVar
 
@@ -14,6 +15,31 @@ from src.llm.base import ProviderError
 logger = logging.getLogger(__name__)
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+class RequestThrottler:
+    """Thread-safe requests-per-minute (RPM) throttle."""
+
+    def __init__(self, max_requests_per_minute: Optional[int] = None) -> None:
+        self.rpm = max_requests_per_minute
+        self.interval = (60.0 / self.rpm) if (self.rpm and self.rpm > 0) else 0.0
+        self._lock = threading.Lock()
+        self._last_call_time = 0.0
+
+    def acquire(self) -> None:
+        """Block if needed until the interval corresponding to max_requests_per_minute has elapsed."""
+        if not self.rpm or self.rpm <= 0 or self.interval <= 0:
+            return
+
+        with self._lock:
+            now = time.time()
+            elapsed = now - self._last_call_time
+            if elapsed < self.interval:
+                sleep_needed = self.interval - elapsed
+                time.sleep(sleep_needed)
+                self._last_call_time = time.time()
+            else:
+                self._last_call_time = now
 
 
 def extract_status_code(exc: BaseException) -> Optional[int]:
@@ -66,8 +92,8 @@ def classify_permanent_error(
 
     Permanent errors:
       - HTTP 401 / 403 (Authentication/Authorization)
-      - HTTP 429 with 'insufficient_quota' or 'no credits' (Quota exhausted)
-      - HTTP 400 (Bad request)
+      - HTTP 429 with 'insufficient_quota' or 'no credits' or daily quota exceeded
+      - HTTP 400 (Bad request / INVALID_ARGUMENT)
 
     Returns:
       Error message string if permanent, or None if transient/retryable.
@@ -84,14 +110,34 @@ def classify_permanent_error(
         or "claude" in provider_name.lower()
         or "anthropic" in exc_type
     )
-    provider_label = "Anthropic" if is_anthropic else "OpenAI"
-    billing_url = (
-        "https://console.anthropic.com/settings/billing"
-        if is_anthropic
-        else "https://platform.openai.com/account/billing"
+    is_gemini = (
+        "gemini" in provider_name.lower()
+        or "google" in provider_name.lower()
+        or "genai" in exc_type
     )
+    if is_anthropic:
+        provider_label = "Anthropic"
+        billing_url = "https://console.anthropic.com/settings/billing"
+    elif is_gemini:
+        provider_label = "Gemini"
+        billing_url = "https://aistudio.google.com/"
+    else:
+        provider_label = "OpenAI"
+        billing_url = "https://platform.openai.com/account/billing"
 
-    # 1. Quota exhaustion: 429 with quota message or explicit keywords
+    # 1. Daily quota exhaustion (Gemini & multi-tier): per day, requests_per_day, daily quota
+    daily_quota_keywords = (
+        "per day",
+        "perday",
+        "requests_per_day",
+        "daily quota",
+        "daily limit",
+        "requests per day",
+    )
+    if any(kw in err_text for kw in daily_quota_keywords):
+        return f"{provider_label} daily quota exhausted: check quotas or upgrade at {billing_url}"
+
+    # General quota exhaustion: 429 with quota message or explicit keywords
     quota_keywords = (
         "insufficient_quota",
         "no credits",
@@ -102,19 +148,28 @@ def classify_permanent_error(
     if any(kw in err_text for kw in quota_keywords):
         return f"{provider_label} quota exhausted: add credits at {billing_url}"
 
-    # 2. Authentication / Authorization: 401 or 403
+    # 2. Authentication / Authorization: 401 or 403 or PERMISSION_DENIED / API_KEY_INVALID
+    auth_keywords = (
+        "invalid api key",
+        "unauthorized",
+        "invalid_api_key",
+        "forbidden",
+        "api_key_invalid",
+        "permission_denied",
+    )
     if (
         status_code in (401, 403)
         or "authenticationerror" in exc_type
         or "permissiondeniederror" in exc_type
-        or any(k in err_text for k in ("invalid api key", "unauthorized", "invalid_api_key", "forbidden"))
+        or any(k in err_text for k in auth_keywords)
     ):
         return f"{provider_label} authentication/authorization error: {exc}"
 
-    # 3. Bad Request: 400
+    # 3. Bad Request: 400 or INVALID_ARGUMENT
     if (
         status_code == 400
         or "badrequesterror" in exc_type
+        or "invalid_argument" in err_text
         or ("bad request" in err_text and ("400" in err_text or status_code is None))
     ):
         return f"{provider_label} bad request error: {exc}"
@@ -128,7 +183,7 @@ def is_transient_error(exc: BaseException) -> bool:
     err_text = extract_error_text(exc)
     exc_type = type(exc).__name__.lower()
 
-    # 5xx server errors
+    # 5xx server errors / UNAVAILABLE / INTERNAL
     if status_code is not None and 500 <= status_code < 600:
         return True
     if any(
@@ -144,16 +199,23 @@ def is_transient_error(exc: BaseException) -> bool:
             "service unavailable",
             "gateway timeout",
             "overloaded",
+            "unavailable",
+            "internal",
         )
     ):
         return True
 
-    # 429 rate limits (without quota keywords, which are already filtered out by classify_permanent_error)
+    # 429 rate limits, RESOURCE_EXHAUSTED (per-minute or concurrency)
+    # Daily quota errors are already classified as permanent by classify_permanent_error
     if (
         status_code == 429
         or "ratelimit" in exc_type
+        or "resource_exhausted" in err_text
+        or "resourceexhausted" in exc_type
         or "rate limit" in err_text
         or "429" in err_text
+        or "per minute" in err_text
+        or "requests_per_minute" in err_text
     ):
         return True
 
@@ -164,6 +226,7 @@ def is_transient_error(exc: BaseException) -> bool:
         or "timeoutexception" in exc_type
         or "timeout" in err_text
         or "timed out" in err_text
+        or "deadline_exceeded" in err_text
     ):
         return True
 

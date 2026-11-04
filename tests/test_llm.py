@@ -475,3 +475,274 @@ def test_transient_errors_retried_three_times(monkeypatch):
         prov_500.generate("test")
     assert calls_500 == 3
 
+
+def test_gemini_missing_api_key_or_model_raises_clear_error(monkeypatch):
+    """Verify GeminiProvider raises clear ValueError if GEMINI_API_KEY or GEMINI_MODEL is unset."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    from src.llm.gemini_provider import GeminiProvider
+    from src.llm.factory import get_llm_provider
+
+    # Missing API key
+    with pytest.raises(ValueError) as exc1:
+        GeminiProvider(model="gemini-2.5-flash")
+    assert "GEMINI_API_KEY" in str(exc1.value)
+
+    # Missing Model (no hardcoded default)
+    with pytest.raises(ValueError) as exc2:
+        GeminiProvider(api_key="fake-gemini-key")
+    assert "GEMINI_MODEL" in str(exc2.value)
+
+    # Factory strict resolution (no mock fallback)
+    with pytest.raises(ValueError) as exc3:
+        get_llm_provider("gemini", allow_mock_fallback=False)
+    assert "GEMINI_API_KEY" in str(exc3.value)
+
+
+def test_gemini_import_is_lazy():
+    """Verify that importing GeminiProvider does not import the google-genai package into sys.modules."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from src.llm.gemini_provider import GeminiProvider\n"
+        "assert 'google.genai' not in sys.modules, 'google.genai was unexpectedly imported!'\n"
+    )
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert res.returncode == 0, f"Lazy import check failed:\n{res.stderr}"
+
+
+def test_gemini_success_and_usage_summing():
+    """Verify GeminiProvider generate and generate_samples token usage summing with a fake client."""
+    from src.llm.gemini_provider import GeminiProvider
+
+    class FakeUsage:
+        prompt_token_count = 42
+        candidates_token_count = 18
+
+    class FakeResponse:
+        text = "Factually verified Gemini answer"
+        usage_metadata = FakeUsage()
+
+    class FakeModels:
+        @staticmethod
+        def generate_content(*args, **kwargs):
+            return FakeResponse()
+
+    class FakeClient:
+        models = FakeModels()
+
+    prov = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=FakeClient())
+
+    # 1. Single generate call
+    out = prov.generate("Verify this claim")
+    assert out == "Factually verified Gemini answer"
+    assert prov.last_token_usage == {"prompt_tokens": 42, "completion_tokens": 18}
+
+    # 2. generate_samples (loop n calls, summing token usage)
+    samples = prov.generate_samples("Sample prompt", n=3)
+    assert len(samples) == 3
+    assert all(s == "Factually verified Gemini answer" for s in samples)
+    assert prov.last_token_usage == {"prompt_tokens": 126, "completion_tokens": 54}
+
+    # 3. None usage metadata reports None
+    class FakeNoUsageResponse:
+        text = "Answer without usage metadata"
+        usage_metadata = None
+
+    class FakeNoUsageModels:
+        @staticmethod
+        def generate_content(*args, **kwargs):
+            return FakeNoUsageResponse()
+
+    prov_no_usage = GeminiProvider(
+        api_key="fake-key",
+        model="gemini-2.5-flash",
+        client=type("NoUsageClient", (), {"models": FakeNoUsageModels()})(),
+    )
+    prov_no_usage.generate("Prompt")
+    assert prov_no_usage.last_token_usage is None
+
+
+def test_gemini_permanent_errors_one_attempt(monkeypatch):
+    """Verify auth/400 and daily-quota errors make exactly 1 attempt and raise ProviderError."""
+    from src.llm.base import ProviderError
+    from src.llm.gemini_provider import GeminiProvider
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    # 1. Auth 401 / API_KEY_INVALID
+    calls_401 = 0
+    class Client401:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_401
+                calls_401 += 1
+                err = Exception("API_KEY_INVALID: API key not valid. Please pass a valid API key.")
+                err.status_code = 401
+                raise err
+
+    prov_401 = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=Client401())
+    with pytest.raises(ProviderError) as exc401:
+        prov_401.generate("test")
+    assert calls_401 == 1
+    assert "authentication/authorization" in str(exc401.value).lower()
+
+    # 2. Bad Request 400 / INVALID_ARGUMENT
+    calls_400 = 0
+    class Client400:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_400
+                calls_400 += 1
+                err = Exception("INVALID_ARGUMENT: Value for max_output_tokens is out of range.")
+                err.status_code = 400
+                raise err
+
+    prov_400 = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=Client400())
+    with pytest.raises(ProviderError) as exc400:
+        prov_400.generate("test")
+    assert calls_400 == 1
+    assert "bad request" in str(exc400.value).lower()
+
+    # 3. Daily quota exhaustion (RESOURCE_EXHAUSTED: requests per day)
+    calls_quota = 0
+    class ClientDailyQuota:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_quota
+                calls_quota += 1
+                err = Exception("RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Generate Content API requests per day'")
+                err.status_code = 429
+                raise err
+
+    prov_quota = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientDailyQuota())
+    with pytest.raises(ProviderError) as exc_quota:
+        prov_quota.generate("test")
+    assert calls_quota == 1
+    assert "Gemini daily quota exhausted" in str(exc_quota.value)
+    assert "https://aistudio.google.com/" in str(exc_quota.value)
+
+
+def test_gemini_transient_errors_three_attempts(monkeypatch):
+    """Verify per-minute rate limits (429/RESOURCE_EXHAUSTED), 5xx, and timeouts retry with backoff for 3 attempts."""
+    from src.llm.gemini_provider import GeminiProvider
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    # 1. Per-minute rate limit (RESOURCE_EXHAUSTED: requests per minute)
+    calls_rpm = 0
+    class ClientRPM:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_rpm
+                calls_rpm += 1
+                err = Exception("RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Generate Content API requests per minute'")
+                err.status_code = 429
+                raise err
+
+    prov_rpm = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientRPM())
+    with pytest.raises(Exception):
+        prov_rpm.generate("test")
+    assert calls_rpm == 3
+
+    # 2. 503 Service Unavailable / Overloaded
+    calls_503 = 0
+    class Client503:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_503
+                calls_503 += 1
+                err = Exception("503 UNAVAILABLE: The model is overloaded. Please try again later.")
+                err.status_code = 503
+                raise err
+
+    prov_503 = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=Client503())
+    with pytest.raises(Exception):
+        prov_503.generate("test")
+    assert calls_503 == 3
+
+    # 3. Timeout / DEADLINE_EXCEEDED
+    calls_timeout = 0
+    class ClientTimeout:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal calls_timeout
+                calls_timeout += 1
+                raise TimeoutError("DEADLINE_EXCEEDED: The operation did not complete in time.")
+
+    prov_timeout = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientTimeout())
+    with pytest.raises(TimeoutError):
+        prov_timeout.generate("test")
+    assert calls_timeout == 3
+
+
+def test_gemini_requests_per_minute_throttle():
+    """Verify RequestThrottler enforces request spacing when configured."""
+    from src.utils.rate_limiter import RequestThrottler
+
+    sleeps: List[float] = []
+
+    def fake_sleep(duration: float):
+        sleeps.append(duration)
+
+    throttler = RequestThrottler(max_requests_per_minute=60)  # 1 request per second
+    assert throttler.interval == 1.0
+
+    # First call: no prior call, no sleep
+    throttler.acquire()
+    assert len(sleeps) == 0
+
+    # Second call immediately after: should sleep
+    orig_sleep = import_time_sleep()
+    try:
+        import time
+        time.sleep = fake_sleep
+        throttler.acquire()
+        assert len(sleeps) == 1
+        assert 0.0 < sleeps[0] <= 1.0
+    finally:
+        import time
+        time.sleep = orig_sleep
+
+
+def import_time_sleep():
+    import time
+    return time.sleep
+
+
+def test_gemini_resolve_model_name(monkeypatch):
+    """Verify resolve_model_name handles Gemini with CLI flag > GEMINI_MODEL > config."""
+    from evaluation.evaluate import resolve_model_name
+    from src.config import AppConfig
+
+    # 1. CLI flag takes highest precedence
+    m1 = resolve_model_name("gemini", model_arg="gemini-custom-pro")
+    assert m1 == "gemini-custom-pro"
+
+    # 2. GEMINI_MODEL environment variable
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
+    m2 = resolve_model_name("gemini")
+    assert m2 == "gemini-2.5-flash"
+
+    # 3. Config fallback
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    cfg = AppConfig()
+    cfg.claim_extraction.llm.model = "gemini-config-model"
+    m3 = resolve_model_name("gemini", config=cfg)
+    assert m3 == "gemini-config-model"
+
+    # 4. If all unset: raises clear ValueError (no hardcoded default)
+    cfg.claim_extraction.llm.model = None
+    with pytest.raises(ValueError) as exc:
+        resolve_model_name("gemini", config=cfg)
+    assert "GEMINI_MODEL" in str(exc.value)
+
+

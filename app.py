@@ -68,7 +68,12 @@ def get_cached_pipeline(
     config.aggregation.decision_thresholds.contradicted_cutoff = contradicted_cutoff
 
     allow_mock = (provider_name == "mock")
-    llm_provider = get_llm_provider(provider_name, allow_mock_fallback=allow_mock)
+    rpm = getattr(config.llm, "max_requests_per_minute", None)
+    llm_provider = get_llm_provider(
+        provider_name,
+        allow_mock_fallback=allow_mock,
+        max_requests_per_minute=rpm,
+    )
     from evaluation.offline import default_offline_nli_predict
     nli_fn = default_offline_nli_predict if allow_mock else None
     detectors = build_detectors(config, llm_provider, nli_predict_fn=nli_fn)
@@ -133,7 +138,7 @@ def main():
 
         provider_name = st.selectbox(
             "LLM Provider",
-            options=["mock", "openai", "anthropic", "hf_local"],
+            options=["mock", "openai", "anthropic", "gemini", "hf_local"],
             index=0,
             help="Select the LLM provider for claim extraction and verification judging.",
         )

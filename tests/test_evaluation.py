@@ -1192,4 +1192,23 @@ def test_evaluate_permanent_provider_error_exits_code_2(capsys, tmp_path):
     assert not (tmp_path / "results.md").exists()
 
 
+def test_evaluate_gemini_missing_api_key_or_model_exits_code_2(monkeypatch, capsys, tmp_path):
+    """Verify evaluate.py stops with exit code 2 when gemini credentials or model are missing."""
+    from evaluation.evaluate import main as eval_main
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+
+    code = eval_main([
+        "--dataset", "halueval_qa",
+        "--use-fixtures",
+        "--provider", "gemini",
+        "--out-dir", str(tmp_path),
+    ])
+    assert code == 2
+    captured = capsys.readouterr()
+    assert "GEMINI_MODEL" in captured.err or "GEMINI_API_KEY" in captured.err
+
+
+
 

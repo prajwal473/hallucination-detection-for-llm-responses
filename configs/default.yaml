@@ -7,6 +7,9 @@ pipeline:
   overall_method: "mean"           # "mean", "max", or "noisy_or"
   max_workers: 4                   # Concurrent worker threads for claim evaluation
 
+llm:
+  max_requests_per_minute: null   # Requests-per-minute throttle (e.g. 15 for Gemini free tier, null = off)
+
 claim_extraction:
   method: "llm"                    # "llm" (structured JSON extraction) or "rule" (sentence splitting)
   fallback_to_rule: true           # Fall back to sentence splitter if LLM parsing fails
