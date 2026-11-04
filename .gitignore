@@ -1,0 +1,27 @@
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Evaluation outputs and artifacts
+evaluation_results/
+models/*.joblib
+
+# Caches
+.cache/
+.benchmarks/
+
+# Environment variables
+.env
+.env.local

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from abc import ABC, abstractmethod
-from typing import Any, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, Type, TypeVar
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
@@ -13,6 +14,23 @@ T = TypeVar("T", bound=BaseModel)
 
 class BaseLLMProvider(ABC):
     """Abstract interface defining the contract for all LLM providers."""
+
+    @property
+    def last_token_usage(self) -> Optional[Dict[str, int]]:
+        """Return token usage for the last call in the current thread: {'prompt_tokens': int, 'completion_tokens': int} or None."""
+        if hasattr(self, "_thread_local"):
+            return getattr(self._thread_local, "last_token_usage", None)
+        return getattr(self, "_last_token_usage", None)
+
+    @last_token_usage.setter
+    def last_token_usage(self, usage: Optional[Dict[str, int]]) -> None:
+        if not hasattr(self, "_thread_local"):
+            self._thread_local = threading.local()
+        self._thread_local.last_token_usage = usage
+
+    def get_last_token_usage(self) -> Optional[Dict[str, int]]:
+        """Return thread-local token usage for the last call, or None if unmeasured."""
+        return self.last_token_usage
 
     @abstractmethod
     def generate(

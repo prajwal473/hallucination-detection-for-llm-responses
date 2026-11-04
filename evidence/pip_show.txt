@@ -1,0 +1,32 @@
+﻿Name: anthropic
+Version: 2.4.0
+Summary: The official Python library for the anthropic API
+Home-page: https://github.com/anthropics/anthropic-sdk-python
+Author: 
+Author-email: Anthropic <support@anthropic.com>
+License: Apache-2.0
+Location: C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm\.venv\Lib\site-packages
+Requires: anyio, docstring-parser, httpx2, jiter, opentelemetry-api, pydantic, sniffio, typing-extensions
+Required-by: 
+---
+Name: openai
+Version: 3.42.1
+Summary: The official Python library for the openai API
+Home-page: https://github.com/openai/openai-python
+Author: 
+Author-email: OpenAI <support@openai.com>
+License-Expression: Apache-2.0
+Location: C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm\.venv\Lib\site-packages
+Requires: anyio, httpx2, jiter, pydantic, sniffio, typing-extensions
+Required-by: 
+---
+Name: datasets
+Version: 5.1.0
+Summary: HuggingFace community-driven open-source library of datasets
+Home-page: https://github.com/huggingface/datasets
+Author: HuggingFace Inc.
+Author-email: thomas@huggingface.co
+License: Apache 2.0
+Location: C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm\.venv\Lib\site-packages
+Requires: dill, filelock, fsspec, huggingface-hub, multiprocess, numpy, packaging, pandas, pyarrow, pyyaml, tqdm, xxhash
+Required-by: 

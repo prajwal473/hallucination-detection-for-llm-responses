@@ -2,6 +2,12 @@ import os
 import socket
 import pytest
 
+# Initialize FAISS C++ extension before any subprocess pipe handle manipulation on Windows
+try:
+    import faiss
+except Exception:
+    pass
+
 # Ensure hermetic offline mode for test suite
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["HF_DATASETS_OFFLINE"] = "1"

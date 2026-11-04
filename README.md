@@ -209,16 +209,23 @@ python -m evaluation.error_analysis --outputs evaluation_results/halueval_qa/out
 
 ## 💰 Expected API Cost & LLM Call Budget
 
-The system tracks LLM API calls per evaluated example. Below is the breakdown of API consumption and estimated cost across modules:
+The system tracks LLM API calls and token usage per evaluated example. Below is the exact token-derived calculation formula and resource consumption across pipeline steps:
 
-| Pipeline Step | Provider Calls per Example | Estimated Tokens (Prompt + Completion) | Est. Cost (GPT-4o-mini / Haiku-5-5) | Notes |
+### Token-Derived Cost Formula:
+$$\text{Cost} = \frac{\text{Prompt Tokens} \times P_{\text{input}} + \text{Completion Tokens} \times P_{\text{output}}}{1{,}000{,}000}$$
+
+For **GPT-4o-mini** ($P_{\text{input}} = \$0.15/\text{1M}$, $P_{\text{output}} = \$0.60/\text{1M}$):
+- A typical 3-claim evaluation using 1,500 prompt tokens and 300 completion tokens costs:
+  $$\frac{1{,}500 \times 0.15 + 300 \times 0.60}{1{,}000{,}000} = \frac{225 + 180}{1{,}000{,}000} = \$0.000405\text{ / example}$$
+
+| Pipeline Step | Provider Calls per Example | Counted Tokens (Prompt + Completion) | Cost Calculation (GPT-4o-mini rates) | Notes |
 | :--- | :---: | :---: | :---: | :--- |
-| **Claim Extraction** | 1 call | ~350 prompt / ~120 completion | ~\$0.0001 | 1 structured prompt per response; 0 calls if `claim_extraction.method: rule` |
-| **Evidence Retrieval** | 0 calls | 0 tokens | \$0.0000 | Local FAISS vector search or Wikipedia intro extract HTTP fetches |
-| **NLI Cross-Encoder** | 0 calls | 0 tokens | \$0.0000 | Local DeBERTa-v3 inference on CPU/GPU |
-| **LLM-as-a-Judge** | $N$ calls ($N$ = # claims) | ~400 prompt / ~80 completion per claim | ~\$0.0003 – \$0.0006 ($N \approx 3\text{--}5$) | 1 structured JSON judgment per extracted claim |
-| **Self-Consistency** | $K$ calls ($K$ = `num_samples`) | ~200 prompt / ~150 completion per sample | ~\$0.0003 – \$0.0005 ($K = 3$) | Generated **once** per question ($K \in [3, 5]$) and cached across claims; **0 calls** for WikiBio-GPT3 |
-| **Total Pipeline** | **$1 + N + K$ calls** | **~1,500 – 3,000 tokens** | **~\$0.0007 – \$0.0015 / example** | **~5 to 11 LLM API calls** per full response (0 calls with `rule` extraction + `nli` alone) |
+| **Claim Extraction** | 1 call | ~350 prompt / ~120 completion | $(350 \times 0.15 + 120 \times 0.60)/10^6 = \$0.000125$ | 1 structured prompt per response; 0 calls if `rule` extraction |
+| **Evidence Retrieval** | 0 calls | 0 tokens | \$0.000000 | Local FAISS vector search or Wikipedia extracts |
+| **NLI Cross-Encoder** | 0 calls | 0 tokens | \$0.000000 | Local DeBERTa-v3 inference on CPU/GPU |
+| **LLM-as-a-Judge** | $N$ calls ($N$ = # claims) | ~400 prompt / ~80 completion per claim | $N \times (400 \times 0.15 + 80 \times 0.60)/10^6$ | 1 structured JSON judgment per extracted claim ($N \approx 3$) |
+| **Self-Consistency** | $K$ calls ($K$ = `num_samples`) | ~200 prompt / ~150 completion per sample | $K \times (200 \times 0.15 + 150 \times 0.60)/10^6$ | Generated **once** per question ($K = 3$) and cached; **0 calls** for WikiBio-GPT3 |
+| **Total Pipeline** | **$1 + N + K$ calls** | **Counted tokens accumulated in `results.json`** | **Formula applied to counted tokens** | **~7 LLM API calls** per full response (0 calls with `rule` extraction + `nli` alone) |
 
 ---
 
@@ -266,6 +273,10 @@ python -m pytest tests/test_cli.py tests/test_rendering.py tests/test_app_smoke.
 # Run slow PyTorch cross-encoder integration test (requires torch installed)
 python -m pytest -m slow -v
 ```
+
+### FAISS Backend & Windows CRT Workaround Note
+- **Retrieval Backend Configuration**: The pipeline supports both `"faiss"` and `"numpy"` vector indexing backends in `configs/default.yaml` (`retrieval.backend: "faiss"|"numpy"`). The benchmark evaluation runner defaults to `"numpy"` for reproducible stability across environments.
+- **Conftest FAISS Workaround (Unexplained and Unverified)**: In `tests/conftest.py`, an early `import faiss` is performed at test session initialization on Windows platforms. Without this early import, executing subprocesses prior to importing FAISS in Python 3.14 on Windows intermittently triggers a low-level C Runtime handle error (`Windows fatal exception: code 0xc0000008` / `STATUS_INVALID_HANDLE`). While this workaround prevents process crashes during the test suite, its root cause remains unexplained and unverified with respect to upstream SWIG/faiss-cpu bindings.
 
 ---
 

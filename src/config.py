@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -27,6 +27,7 @@ class ClaimExtractionConfig(BaseModel):
 
 
 class RetrievalConfig(BaseModel):
+    backend: Literal["faiss", "numpy"] = "faiss"
     top_k: int = Field(default=3, gt=0)
     chunk_size: int = Field(default=256, gt=0)
     chunk_overlap: int = Field(default=32, ge=0)
@@ -119,6 +120,11 @@ class EvalConfig(BaseModel):
     )
 
 
+class ModelPricing(BaseModel):
+    input_per_million: float = Field(default=0.0, ge=0.0)
+    output_per_million: float = Field(default=0.0, ge=0.0)
+
+
 class AppConfig(BaseModel):
     pipeline: PipelineMetaConfig = Field(default_factory=PipelineMetaConfig)
     default_llm_provider: str = Field(default="mock")
@@ -127,6 +133,7 @@ class AppConfig(BaseModel):
     detectors: DetectorsConfig = Field(default_factory=DetectorsConfig)
     aggregation: AggregationConfig = Field(default_factory=AggregationConfig)
     eval: EvalConfig = Field(default_factory=EvalConfig)
+    pricing: Dict[str, ModelPricing] = Field(default_factory=dict)
 
 
 def load_config(config_path: Optional[str | Path] = None) -> AppConfig:

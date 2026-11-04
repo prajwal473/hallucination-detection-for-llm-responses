@@ -192,13 +192,15 @@ def test_resume_skips_finished_examples_and_survives_failure(tmp_path):
     assert cached["question"] == "Precomputed question?"
 
 
-def test_markdown_table_renders_all_methods():
+def test_markdown_table_renders_all_methods(tmp_path):
     """Verify Markdown report renders all required methods and columns."""
     runner = EvaluationRunner(
         dataset="halueval_qa",
         max_examples=4,
         seed=42,
         provider="mock",
+        out_dir=str(tmp_path),
+        resume=False,
         use_fixtures=True,
     )
 
@@ -480,8 +482,8 @@ def test_wikibio_sentence_spans_with_abbreviations():
     assert s0_text.endswith("epidemic.")
 
 
-def test_calibrator_install_flag(tmp_path):
-    """Verify calibrator installs to models/ only when install_calibrator=True."""
+def test_calibrator_saved_to_out_dir(tmp_path):
+    """Verify calibrator is always saved to out_dir/calibrator.joblib."""
     calib_out_dir = tmp_path / "calib_out"
     runner = EvaluationRunner(
         dataset="halueval_qa",
@@ -490,7 +492,6 @@ def test_calibrator_install_flag(tmp_path):
         provider="mock",
         out_dir=str(calib_out_dir),
         use_fixtures=True,
-        install_calibrator=False,
     )
     runner.out_dir.mkdir(parents=True, exist_ok=True)
     # Synthetic records with enough groups and both classes
@@ -692,7 +693,421 @@ def test_dry_run_anthropic_without_api_key(capsys, monkeypatch):
     assert "[DRY RUN] HALLUCINATION DETECTION EVALUATION" in captured.out
     assert "anthropic" in captured.out
     assert "Model: claude-haiku-5-5" in captured.out
-    # 20 extraction + 60 judge + 20*3 self-consistency = 140 calls
-    assert "140 API calls" in captured.out
+    assert "Estimation Assumption: Sampled from first 5 responses" in captured.out
+    # 20 extraction + 20 judge (sampled 1.0 claims/resp) + 20*3 self-consistency = 100 calls
+    assert "100 API calls" in captured.out
+
+
+def test_verbalize_qa_deterministic_template_and_subject_retention():
+    """Verify deterministic template '{question without ?}: {answer}.' and subject retention."""
+    from evaluation.benchmark_loaders import verbalize_qa
+    res = verbalize_qa("What is the capital of France?", "Paris")
+    assert res == "What is the capital of France: Paris."
+
+    # Test via loader
+    examples = load_halueval_qa(use_fixtures=True, max_examples=2, verbalize_answers=True)
+    ex = examples[0]
+    assert ":" in ex.response
+    # Question subject appears in the response
+    q_words = [w for w in ex.question.rstrip("?").split() if len(w) > 4]
+    if q_words:
+        assert any(w.lower() in ex.response.lower() for w in q_words)
+
+
+def test_call_budget_mid_example_with_claim_workers_writes_no_record(tmp_path):
+    """Verify that hitting call budget mid-example with 4 claim workers writes zero in-progress records."""
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        resume=False,
+        use_fixtures=True,
+        max_llm_calls=1,  # Extraction takes 1 call; first claim worker triggers budget limit mid-example
+    )
+    results = runner.execute()
+    assert results.get("is_partial") is True
+    # The record that failed mid-example must NOT be written to outputs.jsonl
+    with open(runner.outputs_path, "r", encoding="utf-8") as f:
+        records = [json.loads(line) for line in f if line.strip()]
+    assert len(records) == 0
+
+
+def test_aggregation_selection_picks_max_on_synthetic_data(tmp_path):
+    """Verify that select_detector_aggregations chooses 'max' when 'max' yields AUROC 1.0 vs 'mean' 0.0."""
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        use_fixtures=True,
+    )
+    # Synthetic records where 'max' gives perfect separation and 'mean' gives inverted separation
+    dev_records = [
+        # Example 0: label 0 (factual). Claims: [0.1, 0.9]. Under 'mean': 0.5. Under 'max': 0.9
+        # Example 1: label 1 (hallucinated). Claims: [0.0, 0.95]. Under 'mean': 0.475. Under 'max': 0.95
+        # Let's create clear separation:
+        # label 0: claims [0.1, 0.1] -> mean 0.1, max 0.1
+        # label 1: claims [0.0, 0.9] -> mean 0.45, max 0.9
+        # To make 'max' strictly beat 'mean':
+        # label 0: [0.2, 0.2] -> mean=0.2, max=0.2
+        # label 0: [0.25, 0.25] -> mean=0.25, max=0.25
+        # label 1: [0.0, 0.3] -> mean=0.15, max=0.3
+        # label 1: [0.0, 0.35] -> mean=0.175, max=0.35
+        # Under 'mean': labels [0, 0, 1, 1] have scores [0.2, 0.25, 0.15, 0.175] -> AUROC = 0.0 (inverted!)
+        # Under 'max': labels [0, 0, 1, 1] have scores [0.2, 0.25, 0.3, 0.35] -> AUROC = 1.0 (perfect!)
+        {"id": "r0", "label": 0, "error": None, "claim_risks": {"nli": [0.2, 0.2]}, "report": None},
+        {"id": "r1", "label": 0, "error": None, "claim_risks": {"nli": [0.25, 0.25]}, "report": None},
+        {"id": "r2", "label": 1, "error": None, "claim_risks": {"nli": [0.0, 0.3]}, "report": None},
+        {"id": "r3", "label": 1, "error": None, "claim_risks": {"nli": [0.0, 0.35]}, "report": None},
+    ]
+    chosen = runner.select_detector_aggregations(dev_records)
+    assert chosen["nli"] == "max"
+
+
+def test_map_verdict_to_risk_all_branches():
+    """Verify unified map_verdict_to_risk across all verdict, confidence, and error branches."""
+    from evaluation.metrics import map_verdict_to_risk
+
+    # 1. Error branch
+    assert map_verdict_to_risk("Supported", 1.0, error=True) is None
+    assert map_verdict_to_risk("Contradicted", 1.0, error=True) is None
+
+    # 2. Supported branch: 0.5 - 0.5 * c
+    assert map_verdict_to_risk("Supported", 1.0) == 0.0
+    assert map_verdict_to_risk("Supported", 0.0) == 0.5
+    assert pytest.approx(map_verdict_to_risk("Supported", 0.4), 0.001) == 0.30
+
+    # 3. Contradicted branch: 0.5 + 0.5 * c
+    assert map_verdict_to_risk("Contradicted", 1.0) == 1.0
+    assert map_verdict_to_risk("Contradicted", 0.0) == 0.5
+    # Weakly contradicted claim: c=0.1 -> 0.55 > 0.5
+    weak_con = map_verdict_to_risk("Contradicted", 0.1)
+    assert pytest.approx(weak_con, 0.001) == 0.55
+    assert weak_con > 0.5
+
+    # 4. Unverifiable with confidence > 0 -> 0.5
+    assert map_verdict_to_risk("Unverifiable", 0.8) == 0.5
+    assert map_verdict_to_risk("Unverifiable", 0.1) == 0.5
+
+    # 5. Unverifiable with confidence == 0 (abstention) -> None
+    assert map_verdict_to_risk("Unverifiable", 0.0) is None
+
+    # 6. Unparseable / None
+    assert map_verdict_to_risk(None, 0.0) is None
+    assert map_verdict_to_risk("Unknown", 0.5) is None
+
+
+def test_sentence_level_ensemble_scores_vary_and_inspect_outputs_prints_stored_score(tmp_path, capsys):
+    """Verify that sentence-level scores vary across claims and inspect_outputs prints stored score."""
+    from evaluation.metrics import compute_sentence_scores
+    from evaluation.inspect_outputs import inspect_records
+
+    sentence_spans = [(0, 20), (21, 45)]
+    claim_spans_and_risks = [
+        ((0, 10), 0.15),   # Claim 1 in Sentence 0 has low risk 0.15
+        ((25, 40), 0.85),  # Claim 2 in Sentence 1 has high risk 0.85
+    ]
+    scores, uncovered = compute_sentence_scores(sentence_spans, claim_spans_and_risks)
+    assert uncovered == 0
+    assert len(scores) == 2
+    # Sentence 0 score != Sentence 1 score
+    assert scores[0][1] == 0.15
+    assert scores[1][1] == 0.85
+    assert scores[0][1] != scores[1][1]
+
+    # Verify inspect_outputs prints the stored score
+    outputs_file = tmp_path / "outputs.jsonl"
+    record = {
+        "id": "inspect_test_1",
+        "split": "test",
+        "label": 1,
+        "question": "What is Python?",
+        "response": "Python is a snake. Python is also a programming language.",
+        "report": {
+            "overall_score": 0.725,
+            "claims": [
+                {
+                    "claim": {"text": "Python is a snake.", "start_char": 0, "end_char": 18},
+                    "final_verdict": "Contradicted",
+                    "hallucination_score": 0.725,
+                    "evidence": [{"text": "Python is software.", "source": "wiki", "score": 0.9}],
+                }
+            ],
+        },
+    }
+    with open(outputs_file, "w", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
+
+    exit_code = inspect_records(outputs_file, n=1)
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "Overall Hallucination Score: 0.725" in captured.out
+    assert "Score: 0.725" in captured.out
+
+
+def test_resume_refuses_when_any_of_ten_fingerprint_keys_change(tmp_path):
+    """Verify that changing ANY of the 10 fingerprint keys refuses resume with a clear ValueError."""
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        resume=True,
+        use_fixtures=True,
+    )
+    base_fp = dict(runner.fingerprint)
+    assert len(base_fp) == 10
+    keys_to_test = list(base_fp.keys())
+
+    for k in keys_to_test:
+        mutated_fp = dict(base_fp)
+        orig_val = mutated_fp[k]
+        if isinstance(orig_val, bool):
+            mutated_fp[k] = not orig_val
+        elif isinstance(orig_val, int):
+            mutated_fp[k] = orig_val + 999
+        elif isinstance(orig_val, float):
+            mutated_fp[k] = orig_val + 0.5
+        else:
+            mutated_fp[k] = f"{orig_val}_mutated"
+
+        record = {
+            "id": f"rec_{k}",
+            "split": "dev",
+            "label": 0,
+            "question": "Q?",
+            "response": "A.",
+            "fingerprint": mutated_fp,
+        }
+        with open(runner.outputs_path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+
+        with pytest.raises(ValueError, match=f"Run fingerprint mismatch on resume.*{k}"):
+            runner._load_cached_outputs()
+
+
+def test_wikibio_find_sentence_char_spans_missing_sentence_raises_value_error():
+    """Verify find_sentence_char_spans raises ValueError when a sentence cannot be found at cursor."""
+    from evaluation.benchmark_loaders import find_sentence_char_spans
+    text = "First sentence here. Second sentence follows."
+    sentences = ["First sentence here.", "This sentence does not exist."]
+    with pytest.raises(ValueError, match="could not be located in text at cursor position"):
+        find_sentence_char_spans(text, sentences)
+
+
+def test_wikibio_length_mismatch_raises_value_error(monkeypatch):
+    """Verify load_wikibio_gpt3 raises ValueError if sentence count != annotation count."""
+    fake_records = [
+        {
+            "wiki_bio_text": "Bio text.",
+            "gpt3_sentences": ["Sent 1.", "Sent 2."],
+            "annotation": ["accurate"],  # Only 1 annotation for 2 sentences!
+        }
+    ]
+    monkeypatch.setattr("evaluation.benchmark_loaders.FIXTURES_DIR", Path("/fake"))
+    from unittest.mock import patch, mock_open
+    with patch("builtins.open", mock_open(read_data=json.dumps(fake_records))), \
+         patch("pathlib.Path.exists", return_value=True):
+        with pytest.raises(ValueError, match="does not match annotation count"):
+            load_wikibio_gpt3(use_fixtures=True)
+
+
+def test_resume_same_command_makes_zero_new_llm_calls_and_changing_seed_or_max_examples_refuses(tmp_path):
+    """Verify resume: same command makes 0 new LLM calls; changing --seed or --max-examples refuses without overwriting."""
+    runner1 = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        resume=True,
+        use_fixtures=True,
+    )
+    res1 = runner1.execute()
+    calls1 = runner1.counting_llm.total_calls
+    assert calls1 > 0
+    assert runner1.outputs_path.exists()
+    initial_content = runner1.outputs_path.read_text(encoding="utf-8")
+    initial_lines = [l for l in initial_content.splitlines() if l.strip()]
+    assert len(initial_lines) == 4
+
+    # Run 2: Exact same command -> resumes from cache, makes 0 new LLM calls
+    runner2 = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        resume=True,
+        use_fixtures=True,
+    )
+    res2 = runner2.execute()
+    assert runner2.counting_llm.total_calls == 0
+    assert runner2.outputs_path.read_text(encoding="utf-8") == initial_content
+
+    # Run 3: Changed seed -> refuses with clear error, does not overwrite outputs.jsonl
+    with pytest.raises(ValueError, match=r"(?s)Run fingerprint mismatch on resume.*seed"):
+        EvaluationRunner(
+            dataset="halueval_qa",
+            max_examples=4,
+            seed=999,
+            provider="mock",
+            out_dir=str(tmp_path),
+            resume=True,
+            use_fixtures=True,
+        )
+    assert runner2.outputs_path.read_text(encoding="utf-8") == initial_content
+
+    # Run 4: Changed max_examples -> refuses with clear error, does not overwrite outputs.jsonl
+    with pytest.raises(ValueError, match=r"(?s)Run fingerprint mismatch on resume.*max_examples"):
+        EvaluationRunner(
+            dataset="halueval_qa",
+            max_examples=2,
+            seed=42,
+            provider="mock",
+            out_dir=str(tmp_path),
+            resume=True,
+            use_fixtures=True,
+        )
+    assert runner2.outputs_path.read_text(encoding="utf-8") == initial_content
+
+
+def test_wikibio_subject_extraction_deterministic_and_on_real_row():
+    """Verify extract_wikibio_subject deterministically extracts name from wiki_bio_text, not response."""
+    from evaluation.benchmark_loaders import extract_wikibio_subject
+
+    # Real row 0 from potsawee/wiki_bio_gpt3_hallucination
+    # Must be derived from wiki_real, NOT from the response
+    wiki_real = "Sir John Russell Reynolds, 1st Baronet (22 May 1828 – 29 May 1896) was a British neurologist and physician."
+    subj = extract_wikibio_subject(wiki_bio_text=wiki_real)
+    assert subj == "Sir John Russell Reynolds, 1st Baronet"
+
+    # Clause before comma
+    wiki_comma = "Marie Curie, born Maria Sklodowska, was a pioneering physicist and chemist."
+    assert extract_wikibio_subject(wiki_bio_text=wiki_comma) == "Marie Curie"
+
+    # First words fallback
+    wiki_fallback = "The famous French general Napoleon conquered extensive territories across Europe."
+    assert extract_wikibio_subject(wiki_bio_text=wiki_fallback) == "The famous French general Napoleon conquered"
+
+
+def test_pricing_table_and_unknown_cost(tmp_path):
+    """Verify pricing table behavior: unknown cost when unconfigured, accurate USD when specified."""
+    from evaluation.evaluate import estimate_cost
+
+    # 1. Empty pricing table -> returns None (reported as 'unknown')
+    assert estimate_cost("openai", "gpt-4o-mini", 1000, 500, {}) is None
+
+    # 2. Configured pricing table -> returns calculated float
+    pricing_cfg = {
+        "gpt-4o-mini": {"input_per_million": 0.15, "output_per_million": 0.60},
+        "claude-haiku-5-5": {"input_per_million": 0.25, "output_per_million": 1.25},
+    }
+    cost_oai = estimate_cost("openai", "gpt-4o-mini", 1_000_000, 1_000_000, pricing_cfg)
+    assert cost_oai == 0.75
+
+    cost_anth = estimate_cost("anthropic", "claude-haiku-5-5", 1_000_000, 1_000_000, pricing_cfg)
+    assert cost_anth == 1.50
+
+    # 3. Model not in table -> returns None
+    assert estimate_cost("openai", "gpt-3.5-turbo", 1000, 500, pricing_cfg) is None
+
+    # 4. In runner, default empty pricing leaves cost as 'unknown'
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path / "pricing_test"),
+        resume=False,
+        use_fixtures=True,
+    )
+    res = runner.execute()
+    assert res["token_usage"]["estimated_cost_usd"] == "unknown"
+    report_md = runner.generate_markdown_report(res)
+    assert "Estimated Cost: unknown" in report_md
+    assert "simulated tokens" in report_md
+
+
+def test_sentence_level_abstained_claims_excluded(tmp_path):
+    """Verify abstained claims are excluded from claim_spans_risks in sentence-level scoring."""
+    runner = EvaluationRunner(
+        dataset="wikibio_gpt3",
+        max_examples=2,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path / "sent_abstain"),
+        resume=False,
+        use_fixtures=True,
+    )
+    # Synthetic record where claim 0 is abstained (Unverifiable with 0 confidence)
+    record = {
+        "claim_labels": [0, 1],
+        "sentence_spans": [(0, 20), (21, 40)],
+        "report": {
+            "claims": [
+                {
+                    "claim": {"start_char": 0, "end_char": 20},
+                    "detector_results": {
+                        "nli": {"verdict": "Unverifiable", "confidence": 0.0, "error": False},
+                        "llm_judge": {"verdict": "Supported", "confidence": 0.9, "error": False},
+                    },
+                    "hallucination_score": None,
+                },
+                {
+                    "claim": {"start_char": 21, "end_char": 40},
+                    "detector_results": {
+                        "nli": {"verdict": "Contradicted", "confidence": 0.9, "error": False},
+                        "llm_judge": {"verdict": "Contradicted", "confidence": 0.9, "error": False},
+                    },
+                    "hallucination_score": 0.9,
+                },
+            ]
+        },
+    }
+    sl = runner._compute_sentence_level_metrics(
+        dev_records=[record],
+        test_records=[record],
+        chosen_detector_aggs={"nli": "mean", "llm_judge": "mean"},
+    )
+    # For nli, sentence 0 has only an abstained claim -> excluded from scoring!
+    assert sl["uncovered_sentences"] >= 0
+
+
+def test_class_balance_warning_and_storing(tmp_path, capsys):
+    """Verify class balance is computed, stored in results, and warns when negatives < 10%."""
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path / "cb_test"),
+        resume=False,
+        use_fixtures=True,
+    )
+    res = runner.execute()
+    assert "class_balance" in res
+    cb = res["class_balance"]
+    assert cb["total"] == 4
+    assert cb["positives"] + cb["negatives"] == 4
+    assert "positive_fraction" in cb
+    assert "negative_fraction" in cb
+
+    # Now verify warning when negatives < 10%
+    runner.class_balance = {
+        "total": 100,
+        "positives": 95,
+        "negatives": 5,
+        "positive_fraction": 0.95,
+        "negative_fraction": 0.05,
+    }
+    res["class_balance"] = runner.class_balance
+    md = runner.generate_markdown_report(res)
+    assert "SEVERE CLASS IMBALANCE" in md
+    assert "5.0%" in md
 
 

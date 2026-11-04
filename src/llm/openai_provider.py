@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 from openai import OpenAI
 
 from src.llm.base import BaseLLMProvider
@@ -26,6 +26,7 @@ class OpenAIProvider(BaseLLMProvider):
             )
         self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         self.client = OpenAI(api_key=self.api_key, base_url=base_url)
+        self.last_token_usage = None
 
     @with_retry(max_retries=3, initial_delay=1.0, backoff_factor=2.0)
     def generate(
@@ -46,6 +47,13 @@ class OpenAIProvider(BaseLLMProvider):
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        if hasattr(response, "usage") and response.usage:
+            self.last_token_usage = {
+                "prompt_tokens": getattr(response.usage, "prompt_tokens", 0),
+                "completion_tokens": getattr(response.usage, "completion_tokens", 0),
+            }
+        else:
+            self.last_token_usage = None
         content = response.choices[0].message.content
         return content or ""
 
@@ -64,4 +72,11 @@ class OpenAIProvider(BaseLLMProvider):
             max_tokens=max_tokens,
             n=n,
         )
+        if hasattr(response, "usage") and response.usage:
+            self.last_token_usage = {
+                "prompt_tokens": getattr(response.usage, "prompt_tokens", 0),
+                "completion_tokens": getattr(response.usage, "completion_tokens", 0),
+            }
+        else:
+            self.last_token_usage = None
         return [choice.message.content or "" for choice in response.choices]

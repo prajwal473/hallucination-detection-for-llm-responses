@@ -84,7 +84,7 @@ def inspect_records(outputs_path: Path, n: int = 5, seed: int = 42) -> int:
 
             print(f"  Claim {c_idx}: \"{c_text}\"")
             print(f"    • Span [{start}:{end}]: \"{span_slice}\"")
-            print(f"    • Verdict: {verdict} (Risk: {c_score:.3f})")
+            print(f"    • Verdict: {verdict} (Score: {c_score:.3f})")
 
             # Top evidence
             evidence_list = c.get("evidence", [])

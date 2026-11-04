@@ -42,12 +42,13 @@ def get_retriever(
         resolved_embedder = embedder or SentenceTransformersEmbedder(
             model_name=retrieval_cfg.embedding_model
         )
+        use_numpy = force_numpy or (getattr(retrieval_cfg, "backend", "faiss") == "numpy")
         retriever = FAISSRetriever(
             embedder=resolved_embedder,
             top_k=retrieval_cfg.top_k,
             chunk_size=retrieval_cfg.chunk_size,
             chunk_overlap=retrieval_cfg.chunk_overlap,
-            force_numpy=force_numpy,
+            force_numpy=use_numpy,
         )
         retriever.index_context(context)
         return retriever

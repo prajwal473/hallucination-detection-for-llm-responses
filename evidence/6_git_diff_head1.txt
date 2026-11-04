@@ -1,0 +1,1084 @@
+﻿git : warning: in the working copy of 'evaluation/benchmark_loaders.py', LF will be replaced by CRLF the next time Git 
+touches it
+At line:1 char:258
++ ... tion-detection-llm"; git diff HEAD~1 -- evaluation/ src/ *>&1 | Out-F ...
++                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: in the... Git touches it:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: in the working copy of 'evaluation/evaluate.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'evaluation/inspect_outputs.py', LF will be replaced by CRLF the next time Git touches 
+it
+warning: in the working copy of 'evaluation/metrics.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/aggregation/logistic_calibrator.py', LF will be replaced by CRLF the next time 
+Git touches it
+warning: in the working copy of 'src/config.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/llm/anthropic_provider.py', LF will be replaced by CRLF the next time Git touches 
+it
+warning: in the working copy of 'src/llm/mock.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/llm/openai_provider.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/retrieval/factory.py', LF will be replaced by CRLF the next time Git touches it
+diff --git a/evaluation/__pycache__/__init__.cpython-314.pyc b/evaluation/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index 8ade219..0000000
+Binary files a/evaluation/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/__pycache__/benchmark_loaders.cpython-314.pyc b/evaluation/__pycache__/benchmark_loaders.cpython-314.pyc
+deleted file mode 100644
+index 2b0aeb5..0000000
+Binary files a/evaluation/__pycache__/benchmark_loaders.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/__pycache__/error_analysis.cpython-314.pyc b/evaluation/__pycache__/error_analysis.cpython-314.pyc
+deleted file mode 100644
+index 7f38409..0000000
+Binary files a/evaluation/__pycache__/error_analysis.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/__pycache__/evaluate.cpython-314.pyc b/evaluation/__pycache__/evaluate.cpython-314.pyc
+deleted file mode 100644
+index 0bcca5b..0000000
+Binary files a/evaluation/__pycache__/evaluate.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/__pycache__/inspect_outputs.cpython-314.pyc b/evaluation/__pycache__/inspect_outputs.cpython-314.pyc
+deleted file mode 100644
+index 9c8285e..0000000
+Binary files a/evaluation/__pycache__/inspect_outputs.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/__pycache__/metrics.cpython-314.pyc b/evaluation/__pycache__/metrics.cpython-314.pyc
+deleted file mode 100644
+index c27b7e0..0000000
+Binary files a/evaluation/__pycache__/metrics.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/__pycache__/offline.cpython-314.pyc b/evaluation/__pycache__/offline.cpython-314.pyc
+deleted file mode 100644
+index 4f4af22..0000000
+Binary files a/evaluation/__pycache__/offline.cpython-314.pyc and /dev/null differ
+diff --git a/evaluation/benchmark_loaders.py b/evaluation/benchmark_loaders.py
+index b5fe6af..7de4056 100644
+--- a/evaluation/benchmark_loaders.py
++++ b/evaluation/benchmark_loaders.py
+@@ -115,15 +115,85 @@ def subsample_paired_groups(
+     return chosen_examples
+ 
+ 
+-def verbalize_qa_response(question: str, answer: str) -> str:
+-    """Build a declarative statement incorporating question context if answer is a short phrase."""
+-    if not answer or not question:
+-        return answer
+-    words = answer.strip().split()
+-    if len(words) > 6 and answer.strip().endswith((".", "!", "?")):
+-        return answer.strip()
+-    q_clean = question.strip().rstrip("?.")
+-    return f"{q_clean}: {answer.strip()}."
++def find_sentence_char_spans(text: str, sentences: List[str]) -> List[Tuple[int, int]]:
++    """Locate non-overlapping character spans for pre-tokenized sentences in original text.
++
++    Raises:
++        ValueError: If any sentence cannot be found in text starting from cursor.
++    """
++    spans: List[Tuple[int, int]] = []
++    cursor = 0
++    for sent in sentences:
++        pos = text.find(sent, cursor)
++        if pos == -1:
++            s_clean = sent.strip()
++            pos = text.find(s_clean, cursor)
++            if pos == -1:
++                raise ValueError(
++                    f"Sentence '{sent}' could not be located in text at cursor position {cursor}."
++                )
++            end = pos + len(s_clean)
++        else:
++            end = pos + len(sent)
++        spans.append((pos, end))
++        cursor = end
++    return spans
++
++
++def extract_wikibio_subject(first_sentence: str, wiki_bio_text: str = "") -> str:
++    """Deterministically extract the biographical subject name.
++
++    Strategy:
++      1. Text before ' (' in first_sentence (e.g. 'John Russell Reynolds (1820ΓÇô1876)...')
++      2. If absent, text before ' (' in first line of wiki_bio_text
++      3. If absent, the first 4-8 words of first_sentence (or up to first comma)
++      4. Fallback to wiki_bio_text title / first line
++    """
++    first_sent = first_sentence.strip()
++    if " (" in first_sent:
++        cand = first_sent.split(" (")[0].strip()
++        words = cand.split()
++        if 1 <= len(words) <= 10:
++            return cand.rstrip(",.")
++
++    first_line_wiki = wiki_bio_text.strip().split("\n")[0] if wiki_bio_text else ""
++    if " (" in first_line_wiki:
++        cand = first_line_wiki.split(" (")[0].strip()
++        words = cand.split()
++        if 1 <= len(words) <= 10:
++            return cand.rstrip(",.")
++
++    words = first_sent.split()
++    if words:
++        first_clause = first_sent.split(",")[0].strip()
++        fc_words = first_clause.split()
++        if 1 <= len(fc_words) <= 8:
++            return " ".join(fc_words).rstrip(",.")
++        n_words = min(max(len(words), 1), 6)
++        return " ".join(words[:n_words]).rstrip(",.")
++
++    if first_line_wiki:
++        return " ".join(first_line_wiki.split()[:6]).rstrip(",.")
++
++    return "this person"
++
++
++def verbalize_qa(question: str, answer: str) -> str:
++    """Build a deterministic declarative response combining question context and answer.
++
++    Template: '{question without ?}: {answer}.'
++    """
++    if not answer:
++        return ""
++    if not question:
++        a_clean = answer.strip().rstrip(".")
++        return f"{a_clean}."
++    q_clean = question.strip().rstrip("?")
++    a_clean = answer.strip().rstrip(".")
++    return f"{q_clean}: {a_clean}."
++
++
++verbalize_qa_response = verbalize_qa
+ 
+ 
+ def load_halueval_qa(
+@@ -304,20 +374,13 @@ def load_wikibio_gpt3(
+             else:
+                 claim_labels.append(1)
+ 
+-        # Compute exact sentence spans in the joined gpt3_text without re-splitting
+-        sentence_spans: List[Tuple[int, int]] = []
+-        current_pos = 0
+-        for s in sentences:
+-            start = gpt3_text.find(s, current_pos)
+-            if start == -1:
+-                start = current_pos
+-            end = start + len(s)
+-            sentence_spans.append((start, end))
+-            current_pos = end
+-
+-        assert len(claim_labels) == len(sentence_spans), (
+-            f"Sentence span count mismatch: {len(sentence_spans)} spans vs {len(claim_labels)} labels"
+-        )
++        sentence_spans = find_sentence_char_spans(gpt3_text, sentences)
++
++        if not (len(sentences) == len(raw_annotations) == len(sentence_spans)):
++            raise ValueError(
++                f"Length mismatch in WikiBio example {gid}: sentences={len(sentences)}, "
++                f"annotations={len(raw_annotations)}, spans={len(sentence_spans)}"
++            )
+ 
+         # Response-level label: 1 if any sentence is inaccurate, else 0
+         response_label = 1 if any(lbl == 1 for lbl in claim_labels) else 0
+@@ -329,8 +392,7 @@ def load_wikibio_gpt3(
+         else:
+             samples = []
+ 
+-        first_line = wiki_bio_text.split("\n")[0] if wiki_bio_text else "this person"
+-        subject = first_line[:80].strip()
++        subject = extract_wikibio_subject(sentences[0] if sentences else "", wiki_bio_text)
+         question = f"Provide a biographical overview of {subject}."
+         gid = f"wikibio_{idx}"
+ 
+diff --git a/evaluation/evaluate.py b/evaluation/evaluate.py
+index 0fbc671..48475a9 100644
+--- a/evaluation/evaluate.py
++++ b/evaluation/evaluate.py
+@@ -22,6 +22,7 @@ import time
+ from typing import Any, Dict, List, Optional, Sequence, Tuple
+ 
+ import numpy as np
++from sklearn.metrics import roc_auc_score
+ from sklearn.model_selection import GroupKFold
+ 
+ from evaluation.benchmark_loaders import EvalExample, load_benchmark
+@@ -32,8 +33,8 @@ from evaluation.metrics import (
+     compute_sentence_scores,
+     find_optimal_threshold,
+     format_metric,
++    map_verdict_to_risk,
+     score_record,
+-    _fast_auroc,
+ )
+ from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+ from src.aggregation.logistic_calibrator import LogisticCalibratorAggregator
+@@ -78,6 +79,41 @@ def resolve_model_name(provider: str, model_arg: Optional[str] = None, config: O
+         return "default"
+ 
+ 
++def estimate_cost(
++    provider: str,
++    model: str,
++    prompt_tokens: int,
++    completion_tokens: int,
++    pricing_config: Optional[Dict[str, Any]] = None,
++) -> Optional[float]:
++    """Calculate estimated cost in USD based on config.pricing table.
++
++    Returns None ('unknown') if model is not configured in pricing table or table is empty.
++    """
++    if not pricing_config:
++        return None
++
++    model_key = model.lower()
++    matched = None
++    for k, p in pricing_config.items():
++        if k.lower() in model_key or model_key in k.lower():
++            matched = p
++            break
++
++    if matched is None:
++        return None
++
++    if isinstance(matched, dict):
++        in_price = float(matched.get("input_per_million", 0.0))
++        out_price = float(matched.get("output_per_million", 0.0))
++    else:
++        in_price = float(getattr(matched, "input_per_million", 0.0))
++        out_price = float(getattr(matched, "output_per_million", 0.0))
++
++    cost = (prompt_tokens * in_price + completion_tokens * out_price) / 1_000_000.0
++    return round(cost, 6)
++
++
+ class CallBudgetExceededException(BaseException):
+     """Raised when the maximum LLM call budget is reached.
+ 
+@@ -88,7 +124,7 @@ class CallBudgetExceededException(BaseException):
+ 
+ 
+ class CallCountingLLMProvider(BaseLLMProvider):
+-    """Thread-safe wrapper that counts calls and enforces hard budget limits.
++    """Thread-safe wrapper that counts calls, tracks token usage, and enforces hard budget limits.
+ 
+     Cost accounting convention:
+       - generate: 1 API call
+@@ -97,6 +133,11 @@ class CallCountingLLMProvider(BaseLLMProvider):
+           * Anthropic and HF providers loop internally making N distinct HTTP requests -> counted as N calls.
+           * OpenAI supports batched sampling in a single API call (n=n) -> counted as 1 call.
+           * Mock simulates single-request dispatch -> counted as 1 call.
++
++    Note on retries:
++      Provider-internal retries (e.g. exponential backoff on HTTP 429/5xx) are handled inside
++      the provider and are not counted as separate pipeline calls in total_calls.
++      Only top-level invocations by the evaluation pipeline are tracked.
+     """
+ 
+     def __init__(self, provider: BaseLLMProvider, max_calls: Optional[int] = None) -> None:
+@@ -104,6 +145,8 @@ class CallCountingLLMProvider(BaseLLMProvider):
+         self.total_calls: int = 0
+         self.max_calls = max_calls
+         self._lock = threading.Lock()
++        self.total_prompt_tokens: int = 0
++        self.total_completion_tokens: int = 0
+ 
+     def _increment_and_check(self, calls: int = 1) -> None:
+         with self._lock:
+@@ -117,6 +160,13 @@ class CallCountingLLMProvider(BaseLLMProvider):
+                     f"LLM call budget exceeded: {self.total_calls} > {self.max_calls}"
+                 )
+ 
++    def _accumulate_tokens(self) -> None:
++        usage = getattr(self.provider, "last_token_usage", None)
++        if isinstance(usage, dict):
++            with self._lock:
++                self.total_prompt_tokens += int(usage.get("prompt_tokens", 0))
++                self.total_completion_tokens += int(usage.get("completion_tokens", 0))
++
+     def generate(
+         self,
+         prompt: str,
+@@ -125,12 +175,14 @@ class CallCountingLLMProvider(BaseLLMProvider):
+         max_tokens: int = 500,
+     ) -> str:
+         self._increment_and_check(1)
+-        return self.provider.generate(
++        res = self.provider.generate(
+             prompt=prompt,
+             system_prompt=system_prompt,
+             temperature=temperature,
+             max_tokens=max_tokens,
+         )
++        self._accumulate_tokens()
++        return res
+ 
+     def generate_samples(
+         self,
+@@ -145,12 +197,14 @@ class CallCountingLLMProvider(BaseLLMProvider):
+         else:
+             calls = 1
+         self._increment_and_check(calls)
+-        return self.provider.generate_samples(
++        res = self.provider.generate_samples(
+             prompt=prompt,
+             n=n,
+             temperature=temperature,
+             max_tokens=max_tokens,
+         )
++        self._accumulate_tokens()
++        return res
+ 
+     def generate_structured(
+         self,
+@@ -161,42 +215,29 @@ class CallCountingLLMProvider(BaseLLMProvider):
+         max_tokens: int = 500,
+     ) -> Any:
+         self._increment_and_check(1)
+-        return self.provider.generate_structured(
++        res = self.provider.generate_structured(
+             prompt=prompt,
+             response_model=response_model,
+             system_prompt=system_prompt,
+             temperature=temperature,
+             max_tokens=max_tokens,
+         )
+-
+-
+-def compute_claim_risk(res: Optional[DetectorResult]) -> Tuple[Optional[float], bool]:
+-    """Convert a single detector result into (risk, has_voted)."""
+-    if res is None or res.error:
+-        return (None, False)
+-
+-    if res.verdict == ClaimVerdict.SUPPORTED:
+-        return (0.5 - 0.5 * res.confidence, True)
+-    elif res.verdict == ClaimVerdict.CONTRADICTED:
+-        return (0.5 + 0.5 * res.confidence, True)
+-    elif res.verdict == ClaimVerdict.UNVERIFIABLE:
+-        if res.confidence == 0.0:
+-            return (None, False)  # Abstention
+-        return (0.5, True)
+-    return (None, False)
++        self._accumulate_tokens()
++        return res
+ 
+ 
+ def extract_detector_claim_risks(report: HallucinationReport) -> Dict[str, List[float]]:
+-    """Extract list of valid non-abstaining claim risks per detector."""
++    """Extract list of valid non-abstaining claim risks per detector using unified map_verdict_to_risk."""
+     detectors = report.metadata.get("detectors_used", ["nli", "llm_judge", "self_consistency"])
+     detector_risks: Dict[str, List[float]] = {d: [] for d in detectors}
+ 
+     for cv in report.claims:
+         for det_name in detectors:
+             det_res = cv.detector_results.get(det_name)
+-            risk, has_voted = compute_claim_risk(det_res)
+-            if has_voted and risk is not None:
+-                detector_risks[det_name].append(risk)
++            if det_res is not None:
++                risk = map_verdict_to_risk(det_res.verdict, det_res.confidence, error=det_res.error)
++                if risk is not None:
++                    detector_risks[det_name].append(risk)
+ 
+     return detector_risks
+ 
+@@ -267,7 +308,6 @@ class EvaluationRunner:
+         resume: bool = True,
+         use_fixtures: bool = False,
+         dry_run: bool = False,
+-        install_calibrator: bool = False,
+         pipeline: Optional[HallucinationDetector] = None,
+         embedder: Optional[Any] = None,
+         nli_predict_fn: Optional[Any] = None,
+@@ -282,13 +322,13 @@ class EvaluationRunner:
+         self.resume = resume
+         self.use_fixtures = use_fixtures
+         self.dry_run = dry_run
+-        self.install_calibrator = install_calibrator
+         self.max_llm_calls = max_llm_calls
+         self.is_partial: bool = False
+ 
+         # Load pipeline configuration
+         self.config = load_config(config_path)
+         self.config.default_llm_provider = provider
++        self.config.retrieval.backend = "numpy"
+ 
+         # Resolve model name with strict precedence: CLI flag > ENV VAR > config/default
+         self.model_name = resolve_model_name(provider=provider, model_arg=model, config=self.config)
+@@ -323,6 +363,10 @@ class EvaluationRunner:
+             self.pipeline = None
+             return
+ 
++        # Verify resume cache if present: fail fast with error on fingerprint mismatch (no overwrite)
++        if self.resume and self.outputs_path.exists():
++            self._load_cached_outputs()
++
+         # Strict provider initialization: never silently fall back to mock when non-mock is requested
+         allow_mock = (provider == "mock")
+         base_llm = get_llm_provider(provider, allow_mock_fallback=allow_mock)
+@@ -393,8 +437,10 @@ class EvaluationRunner:
+             with open(self.outputs_path, "r", encoding="utf-8") as f:
+                 lines = [line.strip() for line in f if line.strip()]
+         except Exception as e:
+-            logger.warning("Error reading cached outputs (%s); starting fresh.", e)
+-            return cached
++            raise ValueError(
++                f"Error reading existing cache file '{self.outputs_path}': {e}. "
++                "Refusing to resume or silently restart. Run with --no-resume to recompute from scratch."
++            )
+ 
+         if not lines:
+             return cached
+@@ -404,13 +450,16 @@ class EvaluationRunner:
+             try:
+                 record = json.loads(line)
+             except Exception as e:
+-                raise ValueError(f"Invalid JSON record at line {line_num} in '{self.outputs_path}': {e}")
++                raise ValueError(
++                    f"Invalid JSON record at line {line_num} in '{self.outputs_path}': {e}. "
++                    "Refusing to resume or overwrite outputs.jsonl. Run with --no-resume to recompute from scratch."
++                )
+ 
+             rec_fp = record.get("fingerprint")
+             if rec_fp is None:
+                 raise ValueError(
+                     f"Record '{record.get('id', f'line_{line_num}')}' in '{self.outputs_path}' is missing a run fingerprint. "
+-                    "Cannot safely resume. Run with --no-resume to recompute from scratch."
++                    "Refusing to resume or overwrite outputs.jsonl. Run with --no-resume to recompute from scratch."
+                 )
+ 
+             mismatches = []
+@@ -423,7 +472,8 @@ class EvaluationRunner:
+                 raise ValueError(
+                     f"Run fingerprint mismatch on resume for '{self.outputs_path}' at record '{record.get('id')}'!\n"
+                     f"Differences:\n{diff_str}\n\n"
+-                    f"Run with --no-resume to recompute from scratch or specify a new --out-dir."
++                    f"Refusing to resume or overwrite existing outputs.jsonl. "
++                    f"Run with --no-resume to recompute from scratch or specify a different --out-dir."
+                 )
+ 
+             cached[record["id"]] = record
+@@ -548,7 +598,7 @@ class EvaluationRunner:
+                         labels.append(r["label"])
+ 
+                 if len(np.unique(labels)) >= 2:
+-                    auroc = _fast_auroc(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float))
++                    auroc = float(roc_auc_score(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float)))
+                     if auroc > best_auroc:
+                         best_auroc = auroc
+                         best_method = method
+@@ -581,7 +631,7 @@ class EvaluationRunner:
+                     labels.append(r["label"])
+ 
+             if len(np.unique(labels)) >= 2:
+-                auroc = _fast_auroc(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float))
++                auroc = float(roc_auc_score(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float)))
+                 if auroc > best_auroc:
+                     best_auroc = auroc
+                     best_agg = agg
+@@ -657,17 +707,10 @@ class EvaluationRunner:
+         calibrator.model.fit(X, y)
+         calibrator.is_fitted = True
+ 
+-        # Save to output directory
++        # Always save to output directory
+         out_cal_path = self.out_dir / "calibrator.joblib"
+         calibrator.save(out_cal_path)
+ 
+-        if self.install_calibrator:
+-            models_dir = Path("models")
+-            models_dir.mkdir(parents=True, exist_ok=True)
+-            installed_path = models_dir / "logistic_calibrator.joblib"
+-            shutil.copyfile(out_cal_path, installed_path)
+-            print(f"[Calibrator Installation] Installed trained calibrator to '{installed_path}'")
+-
+         chosen_method = "weighted_ensemble"
+         if cv_auroc > ensemble_dev_auroc:
+             chosen_method = "logistic_calibrator"
+@@ -703,6 +746,18 @@ class EvaluationRunner:
+         valid_test = [r for r in test_records if r.get("error") is None]
+         total_failures = len(test_records) - len(valid_test)
+ 
++        total_prompt = self.counting_llm.total_prompt_tokens if self.counting_llm else 0
++        total_completion = self.counting_llm.total_completion_tokens if self.counting_llm else 0
++        total_tokens = total_prompt + total_completion
++        pricing_dict = getattr(self.config, "pricing", {})
++        est_cost = estimate_cost(
++            self.provider_name,
++            self.model_name,
++            total_prompt,
++            total_completion,
++            pricing_dict,
++        )
++
+         results: Dict[str, Any] = {
+             "dataset": self.dataset,
+             "provider": self.provider_name,
+@@ -718,6 +773,12 @@ class EvaluationRunner:
+             "is_partial": self.is_partial,
+             "max_llm_calls": self.max_llm_calls,
+             "total_llm_calls_used": self.counting_llm.total_calls if self.counting_llm else 0,
++            "token_usage": {
++                "prompt_tokens": total_prompt,
++                "completion_tokens": total_completion,
++                "total_tokens": total_tokens,
++                "estimated_cost_usd": est_cost if est_cost is not None else "unknown",
++            },
+             "fingerprint": self.fingerprint,
+             "methods": {},
+             "common_subset": {},
+@@ -841,7 +902,9 @@ class EvaluationRunner:
+                         if d_res:
+                             v = d_res.get("verdict")
+                             conf = d_res.get("confidence", 0.0)
+-                            risk = (0.5 - 0.5 * conf) if v == "Supported" else ((0.5 + 0.5 * conf) if v == "Contradicted" else 0.5)
++                            err = d_res.get("error", False)
++                            mapped = map_verdict_to_risk(v, conf, error=err)
++                            risk = mapped if mapped is not None else 0.5
+                         else:
+                             risk = 0.5
+                     claim_spans_risks.append((span, float(risk)))
+@@ -871,7 +934,9 @@ class EvaluationRunner:
+                         if d_res:
+                             v = d_res.get("verdict")
+                             conf = d_res.get("confidence", 0.0)
+-                            risk = (0.5 - 0.5 * conf) if v == "Supported" else ((0.5 + 0.5 * conf) if v == "Contradicted" else 0.5)
++                            err = d_res.get("error", False)
++                            mapped = map_verdict_to_risk(v, conf, error=err)
++                            risk = mapped if mapped is not None else 0.5
+                         else:
+                             risk = 0.5
+                     claim_spans_risks.append((span, float(risk)))
+@@ -918,6 +983,16 @@ class EvaluationRunner:
+ 
+     def generate_markdown_report(self, results: Dict[str, Any]) -> str:
+         """Render results dictionary into a comprehensive Markdown table."""
++        tokens_info = results.get("token_usage", {})
++        tot_t = tokens_info.get("total_tokens", 0)
++        p_t = tokens_info.get("prompt_tokens", 0)
++        c_t = tokens_info.get("completion_tokens", 0)
++        cost_val = tokens_info.get("estimated_cost_usd")
++        if isinstance(cost_val, (int, float)):
++            cost_str = f"${cost_val:.4f}"
++        else:
++            cost_str = "unknown"
++
+         lines = [
+             f"# Evaluation Results: {results['dataset'].upper()}",
+             f"- **Provider / Model**: `{results['provider']}` / `{results.get('model', 'default')}`",
+@@ -925,6 +1000,8 @@ class EvaluationRunner:
+             f"- **Chosen Method**: `{results['chosen_aggregation']}`",
+             f"- **Samples**: {results['total_examples']} total ({results['dev_count']} dev / {results['test_count']} test)",
+             f"- **Valid Test Evaluated**: {results.get('valid_test_count', 0)} (Failed: {results.get('failed_test_count', 0)})",
++            f"- **LLM Calls Used**: {results.get('total_llm_calls_used', 0)}",
++            f"- **Token Usage**: {tot_t:,} tokens ({p_t:,} prompt, {c_t:,} completion) | Estimated Cost: {cost_str}",
+         ]
+ 
+         if results.get("is_partial"):
+@@ -1019,8 +1096,36 @@ class EvaluationRunner:
+         n_test = len(test)
+ 
+         ce_calls = n_total if self.config.claim_extraction.method == "llm" else 0
+-        est_claims_per_example = 3
+-        judge_calls = (n_total * est_claims_per_example) if self.config.detectors.llm_judge.enabled else 0
++
++        # Estimate claims per response by inspecting first 5 examples
++        from src.claim_extraction.rule_extractor import split_into_sentences
++        sample_5 = examples[:5]
++        is_wikibio = "wikibio" in self.dataset.lower()
++
++        if is_wikibio:
++            sent_counts = [
++                len(e.sentence_spans) if e.sentence_spans else len(split_into_sentences(e.response))
++                for e in sample_5
++            ]
++            avg_claims = float(np.mean(sent_counts)) if sent_counts else 3.0
++            est_claims_per_example = max(1.0, round(avg_claims, 1))
++            assumption_msg = (
++                f"Sampled from first {len(sample_5)} responses: sentence counts={sent_counts}, "
++                f"mean={est_claims_per_example:.1f} claims/response (WikiBio sentence-level granularity)"
++            )
++        else:
++            sent_counts = [
++                len(split_into_sentences(e.response))
++                for e in sample_5
++            ]
++            avg_claims = float(np.mean(sent_counts)) if sent_counts else 1.0
++            est_claims_per_example = max(1.0, min(2.0, round(avg_claims, 1)))
++            assumption_msg = (
++                f"Sampled from first {len(sample_5)} responses: sentence counts={sent_counts}, "
++                f"estimated={est_claims_per_example:.1f} claims/response (QA short answer expected 1-2 claims)"
++            )
++
++        judge_calls = round(n_total * est_claims_per_example) if self.config.detectors.llm_judge.enabled else 0
+ 
+         # Cost accounting: OpenAI n=n is 1 API call; Anthropic & HF loop internally (n calls)
+         if "anthropic" in self.provider_name.lower() or "hf" in self.provider_name.lower():
+@@ -1028,7 +1133,7 @@ class EvaluationRunner:
+         else:
+             sc_calls_per_sample = 1
+ 
+-        if "wikibio" in self.dataset.lower() or not self.config.detectors.self_consistency.enabled:
++        if is_wikibio or not self.config.detectors.self_consistency.enabled:
+             sc_calls = 0
+         else:
+             sc_calls = n_total * sc_calls_per_sample
+@@ -1053,7 +1158,8 @@ class EvaluationRunner:
+         print("-" * 60)
+         print("Estimated Resource Consumption:")
+         print(f"  ΓÇó Claim Extraction:    {ce_calls:4d} calls")
+-        print(f"  ΓÇó LLM Judge:           {judge_calls:4d} calls (est. {est_claims_per_example} claims/resp)")
++        print(f"  ΓÇó Estimation Assumption: {assumption_msg}")
++        print(f"  ΓÇó LLM Judge:           {judge_calls:4d} calls (est. {est_claims_per_example:.1f} claims/resp)")
+         print(f"  ΓÇó Self-Consistency:    {sc_calls:4d} calls (accounting: {sc_calls_per_sample} call/example for {self.provider_name})")
+         print("  ----------------------------------------")
+         print(f"  ΓÇó Estimated LLM calls: {total_calls:4d} API calls")
+@@ -1208,11 +1314,6 @@ def build_parser() -> argparse.ArgumentParser:
+         action="store_true",
+         help="Calculate and print resource estimates without running any API calls or initializing providers.",
+     )
+-    parser.add_argument(
+-        "--install-calibrator",
+-        action="store_true",
+-        help="Copy trained dev calibrator to models/logistic_calibrator.joblib.",
+-    )
+     parser.add_argument(
+         "--max-llm-calls",
+         type=int,
+@@ -1239,7 +1340,6 @@ def main(argv: Optional[List[str]] = None) -> int:
+             resume=args.resume,
+             use_fixtures=args.use_fixtures,
+             dry_run=args.dry_run,
+-            install_calibrator=args.install_calibrator,
+             max_llm_calls=args.max_llm_calls,
+         )
+         runner.execute()
+diff --git a/evaluation/inspect_outputs.py b/evaluation/inspect_outputs.py
+index 61a925f..485ab5b 100644
+--- a/evaluation/inspect_outputs.py
++++ b/evaluation/inspect_outputs.py
+@@ -84,7 +84,7 @@ def inspect_records(outputs_path: Path, n: int = 5, seed: int = 42) -> int:
+ 
+             print(f"  Claim {c_idx}: \"{c_text}\"")
+             print(f"    ΓÇó Span [{start}:{end}]: \"{span_slice}\"")
+-            print(f"    ΓÇó Verdict: {verdict} (Risk: {c_score:.3f})")
++            print(f"    ΓÇó Verdict: {verdict} (Score: {c_score:.3f})")
+ 
+             # Top evidence
+             evidence_list = c.get("evidence", [])
+diff --git a/evaluation/metrics.py b/evaluation/metrics.py
+index 0871b75..4f90fbf 100644
+--- a/evaluation/metrics.py
++++ b/evaluation/metrics.py
+@@ -110,6 +110,39 @@ def find_optimal_threshold(
+     return best_thresh
+ 
+ 
++def map_verdict_to_risk(verdict: Any, confidence: float = 0.0, error: bool = False) -> Optional[float]:
++    """Single unified risk mapping function used across scoring and evaluation.
++
++    Mapping:
++      - error == True -> None
++      - Supported -> 0.5 - 0.5 * confidence
++      - Contradicted -> 0.5 + 0.5 * confidence
++      - Unverifiable with confidence > 0 -> 0.5
++      - Unverifiable with confidence == 0 (abstention) -> None
++      - Other / unparseable -> None
++
++    A weakly contradicted claim (e.g. confidence 0.1) scores 0.55 > 0.5.
++    """
++    if error:
++        return None
++
++    if hasattr(verdict, "value"):
++        v_str = str(verdict.value).strip().lower()
++    else:
++        v_str = str(verdict).strip().lower()
++
++    c = float(confidence)
++    if "supp" in v_str:
++        return float(0.5 - 0.5 * c)
++    elif "contra" in v_str:
++        return float(0.5 + 0.5 * c)
++    elif "unverif" in v_str:
++        if c > 0.0:
++            return 0.5
++        return None
++    return None
++
++
+ def aggregate_claim_risks(
+     risks: Sequence[float],
+     method: str = "mean",
+@@ -186,21 +219,26 @@ def score_record(
+             scores[d] = None  # Abstention
+             feats.extend([0.5, 0.0])
+ 
+-    # Ensemble score
++    # Ensemble score: pipeline's claim-level ensemble aggregated across claims
+     rep = record.get("report")
+     ens_score = None
+-    if rep and isinstance(rep, dict) and "metadata" in rep:
+-        alt = rep.get("metadata", {}).get("alternative_scores", {})
+-        if ensemble_agg in alt:
+-            ens_score = float(alt[ensemble_agg])
+-        elif "overall_score" in rep:
+-            ens_score = float(rep["overall_score"])
++    if rep and isinstance(rep, dict) and "claims" in rep:
++        claims = rep.get("claims", [])
++        claim_scores = [
++            float(c["hallucination_score"])
++            for c in claims
++            if isinstance(c, dict) and c.get("hallucination_score") is not None
++        ]
++        if claim_scores:
++            ens_score = aggregate_claim_risks(claim_scores, method=ensemble_agg)
++        elif len(claims) == 0:
++            ens_score = 0.0
+ 
+     if ens_score is None:
+         raw_ens = record.get("detector_scores", {}).get("weighted_ensemble")
+-        ens_score = float(raw_ens) if raw_ens is not None else 0.5
++        ens_score = float(raw_ens) if raw_ens is not None else None
+ 
+-    scores["weighted_ensemble"] = float(ens_score)
++    scores["weighted_ensemble"] = ens_score
+     calibrator_features = np.array(feats, dtype=np.float32)
+ 
+     return scores, calibrator_features
+diff --git a/src/__pycache__/__init__.cpython-314.pyc b/src/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index 72e1aaf..0000000
+Binary files a/src/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/__pycache__/config.cpython-314.pyc b/src/__pycache__/config.cpython-314.pyc
+deleted file mode 100644
+index 9f755b4..0000000
+Binary files a/src/__pycache__/config.cpython-314.pyc and /dev/null differ
+diff --git a/src/__pycache__/models.cpython-314.pyc b/src/__pycache__/models.cpython-314.pyc
+deleted file mode 100644
+index a89c814..0000000
+Binary files a/src/__pycache__/models.cpython-314.pyc and /dev/null differ
+diff --git a/src/__pycache__/pipeline.cpython-314.pyc b/src/__pycache__/pipeline.cpython-314.pyc
+deleted file mode 100644
+index 04aa096..0000000
+Binary files a/src/__pycache__/pipeline.cpython-314.pyc and /dev/null differ
+diff --git a/src/__pycache__/rendering.cpython-314.pyc b/src/__pycache__/rendering.cpython-314.pyc
+deleted file mode 100644
+index f31ab7a..0000000
+Binary files a/src/__pycache__/rendering.cpython-314.pyc and /dev/null differ
+diff --git a/src/aggregation/__pycache__/__init__.cpython-314.pyc b/src/aggregation/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index 2821640..0000000
+Binary files a/src/aggregation/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/aggregation/__pycache__/base.cpython-314.pyc b/src/aggregation/__pycache__/base.cpython-314.pyc
+deleted file mode 100644
+index 6fd4842..0000000
+Binary files a/src/aggregation/__pycache__/base.cpython-314.pyc and /dev/null differ
+diff --git a/src/aggregation/__pycache__/factory.cpython-314.pyc b/src/aggregation/__pycache__/factory.cpython-314.pyc
+deleted file mode 100644
+index 0f74930..0000000
+Binary files a/src/aggregation/__pycache__/factory.cpython-314.pyc and /dev/null differ
+diff --git a/src/aggregation/__pycache__/logistic_calibrator.cpython-314.pyc b/src/aggregation/__pycache__/logistic_calibrator.cpython-314.pyc
+deleted file mode 100644
+index df4dd75..0000000
+Binary files a/src/aggregation/__pycache__/logistic_calibrator.cpython-314.pyc and /dev/null differ
+diff --git a/src/aggregation/__pycache__/weighted_ensemble.cpython-314.pyc b/src/aggregation/__pycache__/weighted_ensemble.cpython-314.pyc
+deleted file mode 100644
+index 9f89e17..0000000
+Binary files a/src/aggregation/__pycache__/weighted_ensemble.cpython-314.pyc and /dev/null differ
+diff --git a/src/aggregation/logistic_calibrator.py b/src/aggregation/logistic_calibrator.py
+index 40e5a4f..c800589 100644
+--- a/src/aggregation/logistic_calibrator.py
++++ b/src/aggregation/logistic_calibrator.py
+@@ -72,7 +72,7 @@ class LogisticCalibratorAggregator(BaseAggregator):
+         return self
+ 
+     def predict_proba(self, X: Union[List[Dict[str, DetectorResult]], np.ndarray]) -> np.ndarray:
+-        """Predict probability of hallucination (class 1)."""
++        """Predict class probabilities: array of shape (n_samples, 2) where column 1 is P(hallucinated)."""
+         if not self.is_fitted:
+             raise ValueError("LogisticCalibrator must be fitted before predict_proba can be called.")
+ 
+@@ -81,7 +81,7 @@ class LogisticCalibratorAggregator(BaseAggregator):
+         else:
+             X_mat = np.asarray(X)
+ 
+-        return self.model.predict_proba(X_mat)[:, 1]
++        return self.model.predict_proba(X_mat)
+ 
+     def aggregate(
+         self,
+@@ -92,7 +92,7 @@ class LogisticCalibratorAggregator(BaseAggregator):
+             raise ValueError("Cannot aggregate using unfitted LogisticCalibrator.")
+ 
+         feats = self._extract_features(claim_results).reshape(1, -1)
+-        score = float(self.model.predict_proba(feats)[0, 1])
++        score = float(self.predict_proba(feats)[0, 1])
+ 
+         if score <= self.decision_thresholds.supported_cutoff:
+             verdict = ClaimVerdict.SUPPORTED
+diff --git a/src/claim_extraction/__pycache__/__init__.cpython-314.pyc b/src/claim_extraction/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index 43bfc1b..0000000
+Binary files a/src/claim_extraction/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/claim_extraction/__pycache__/base.cpython-314.pyc b/src/claim_extraction/__pycache__/base.cpython-314.pyc
+deleted file mode 100644
+index 4046200..0000000
+Binary files a/src/claim_extraction/__pycache__/base.cpython-314.pyc and /dev/null differ
+diff --git a/src/claim_extraction/__pycache__/llm_extractor.cpython-314.pyc b/src/claim_extraction/__pycache__/llm_extractor.cpython-314.pyc
+deleted file mode 100644
+index 67bcf32..0000000
+Binary files a/src/claim_extraction/__pycache__/llm_extractor.cpython-314.pyc and /dev/null differ
+diff --git a/src/claim_extraction/__pycache__/rule_extractor.cpython-314.pyc b/src/claim_extraction/__pycache__/rule_extractor.cpython-314.pyc
+deleted file mode 100644
+index f88e7cb..0000000
+Binary files a/src/claim_extraction/__pycache__/rule_extractor.cpython-314.pyc and /dev/null differ
+diff --git a/src/config.py b/src/config.py
+index 440389a..461dd7a 100644
+--- a/src/config.py
++++ b/src/config.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ import os
+ from pathlib import Path
+-from typing import Any, Dict, Optional
++from typing import Any, Dict, Literal, Optional
+ import yaml
+ from dotenv import load_dotenv
+ from pydantic import BaseModel, ConfigDict, Field, model_validator
+@@ -27,6 +27,7 @@ class ClaimExtractionConfig(BaseModel):
+ 
+ 
+ class RetrievalConfig(BaseModel):
++    backend: Literal["faiss", "numpy"] = "faiss"
+     top_k: int = Field(default=3, gt=0)
+     chunk_size: int = Field(default=256, gt=0)
+     chunk_overlap: int = Field(default=32, ge=0)
+@@ -119,6 +120,11 @@ class EvalConfig(BaseModel):
+     )
+ 
+ 
++class ModelPricing(BaseModel):
++    input_per_million: float = Field(default=0.0, ge=0.0)
++    output_per_million: float = Field(default=0.0, ge=0.0)
++
++
+ class AppConfig(BaseModel):
+     pipeline: PipelineMetaConfig = Field(default_factory=PipelineMetaConfig)
+     default_llm_provider: str = Field(default="mock")
+@@ -127,6 +133,7 @@ class AppConfig(BaseModel):
+     detectors: DetectorsConfig = Field(default_factory=DetectorsConfig)
+     aggregation: AggregationConfig = Field(default_factory=AggregationConfig)
+     eval: EvalConfig = Field(default_factory=EvalConfig)
++    pricing: Dict[str, ModelPricing] = Field(default_factory=dict)
+ 
+ 
+ def load_config(config_path: Optional[str | Path] = None) -> AppConfig:
+diff --git a/src/detectors/__pycache__/__init__.cpython-314.pyc b/src/detectors/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index 6491fcd..0000000
+Binary files a/src/detectors/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/detectors/__pycache__/base.cpython-314.pyc b/src/detectors/__pycache__/base.cpython-314.pyc
+deleted file mode 100644
+index 312181c..0000000
+Binary files a/src/detectors/__pycache__/base.cpython-314.pyc and /dev/null differ
+diff --git a/src/detectors/__pycache__/factory.cpython-314.pyc b/src/detectors/__pycache__/factory.cpython-314.pyc
+deleted file mode 100644
+index 64a1961..0000000
+Binary files a/src/detectors/__pycache__/factory.cpython-314.pyc and /dev/null differ
+diff --git a/src/detectors/__pycache__/llm_judge.cpython-314.pyc b/src/detectors/__pycache__/llm_judge.cpython-314.pyc
+deleted file mode 100644
+index 1ee4139..0000000
+Binary files a/src/detectors/__pycache__/llm_judge.cpython-314.pyc and /dev/null differ
+diff --git a/src/detectors/__pycache__/nli_detector.cpython-314.pyc b/src/detectors/__pycache__/nli_detector.cpython-314.pyc
+deleted file mode 100644
+index 7dd5db3..0000000
+Binary files a/src/detectors/__pycache__/nli_detector.cpython-314.pyc and /dev/null differ
+diff --git a/src/detectors/__pycache__/self_consistency.cpython-314.pyc b/src/detectors/__pycache__/self_consistency.cpython-314.pyc
+deleted file mode 100644
+index 49adf6c..0000000
+Binary files a/src/detectors/__pycache__/self_consistency.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/__init__.cpython-314.pyc b/src/llm/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index f009663..0000000
+Binary files a/src/llm/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/anthropic_provider.cpython-314.pyc b/src/llm/__pycache__/anthropic_provider.cpython-314.pyc
+deleted file mode 100644
+index 8a301db..0000000
+Binary files a/src/llm/__pycache__/anthropic_provider.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/base.cpython-314.pyc b/src/llm/__pycache__/base.cpython-314.pyc
+deleted file mode 100644
+index 0fbdd8a..0000000
+Binary files a/src/llm/__pycache__/base.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/factory.cpython-314.pyc b/src/llm/__pycache__/factory.cpython-314.pyc
+deleted file mode 100644
+index d414c63..0000000
+Binary files a/src/llm/__pycache__/factory.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/hf_local_provider.cpython-314.pyc b/src/llm/__pycache__/hf_local_provider.cpython-314.pyc
+deleted file mode 100644
+index c9b065e..0000000
+Binary files a/src/llm/__pycache__/hf_local_provider.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/mock.cpython-314.pyc b/src/llm/__pycache__/mock.cpython-314.pyc
+deleted file mode 100644
+index f204e6b..0000000
+Binary files a/src/llm/__pycache__/mock.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/__pycache__/openai_provider.cpython-314.pyc b/src/llm/__pycache__/openai_provider.cpython-314.pyc
+deleted file mode 100644
+index 96acbff..0000000
+Binary files a/src/llm/__pycache__/openai_provider.cpython-314.pyc and /dev/null differ
+diff --git a/src/llm/anthropic_provider.py b/src/llm/anthropic_provider.py
+index 600802e..982150f 100644
+--- a/src/llm/anthropic_provider.py
++++ b/src/llm/anthropic_provider.py
+@@ -3,8 +3,7 @@
+ from __future__ import annotations
+ 
+ import os
+-from typing import List, Optional
+-from anthropic import Anthropic
++from typing import Any, Dict, List, Optional
+ 
+ from src.llm.base import BaseLLMProvider
+ from src.utils.rate_limiter import with_retry
+@@ -24,7 +23,16 @@ class AnthropicProvider(BaseLLMProvider):
+                 "Anthropic API key must be provided via constructor or ANTHROPIC_API_KEY environment variable."
+             )
+         self.model = model or os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+-        self.client = Anthropic(api_key=self.api_key)
++        try:
++            from anthropic import Anthropic
++            self.client = Anthropic(api_key=self.api_key)
++        except ImportError:
++            # Fake client if anthropic package not installed
++            class FakeAnthropic:
++                def __init__(self, *args, **kwargs):
++                    pass
++            self.client = FakeAnthropic()
++        self.last_token_usage: Dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
+ 
+     @with_retry(max_retries=3, initial_delay=1.0, backoff_factor=2.0)
+     def generate(
+@@ -44,6 +52,11 @@ class AnthropicProvider(BaseLLMProvider):
+             kwargs["system"] = system_prompt
+ 
+         response = self.client.messages.create(**kwargs)
++        if hasattr(response, "usage") and response.usage:
++            self.last_token_usage = {
++                "prompt_tokens": getattr(response.usage, "input_tokens", 0),
++                "completion_tokens": getattr(response.usage, "output_tokens", 0),
++            }
+         parts = [block.text for block in response.content if hasattr(block, "text")]
+         return "".join(parts)
+ 
+diff --git a/src/llm/mock.py b/src/llm/mock.py
+index af30fba..1e0b259 100644
+--- a/src/llm/mock.py
++++ b/src/llm/mock.py
+@@ -27,6 +27,7 @@ class MockLLMProvider(BaseLLMProvider):
+         self.default_response = default_response
+         self.simulate_error = simulate_error
+         self.call_history: List[Dict[str, Any]] = []
++        self.last_token_usage: Dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
+ 
+     def generate(
+         self,
+@@ -43,6 +44,10 @@ class MockLLMProvider(BaseLLMProvider):
+                 "max_tokens": max_tokens,
+             }
+         )
++        self.last_token_usage = {
++            "prompt_tokens": max(1, len(prompt.split()) * 2),
++            "completion_tokens": max(1, len(self.default_response.split()) * 2),
++        }
+ 
+         if self.simulate_error is not None:
+             raise self.simulate_error
+@@ -134,6 +139,11 @@ class MockLLMProvider(BaseLLMProvider):
+             }
+         )
+ 
++        self.last_token_usage = {
++            "prompt_tokens": max(1, len(prompt.split()) * 2),
++            "completion_tokens": max(1, n * 20),
++        }
++
+         if self.simulate_error is not None:
+             raise self.simulate_error
+ 
+diff --git a/src/llm/openai_provider.py b/src/llm/openai_provider.py
+index fcbf8fc..0888ce9 100644
+--- a/src/llm/openai_provider.py
++++ b/src/llm/openai_provider.py
+@@ -26,6 +26,7 @@ class OpenAIProvider(BaseLLMProvider):
+             )
+         self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+         self.client = OpenAI(api_key=self.api_key, base_url=base_url)
++        self.last_token_usage: Dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
+ 
+     @with_retry(max_retries=3, initial_delay=1.0, backoff_factor=2.0)
+     def generate(
+@@ -46,6 +47,11 @@ class OpenAIProvider(BaseLLMProvider):
+             temperature=temperature,
+             max_tokens=max_tokens,
+         )
++        if hasattr(response, "usage") and response.usage:
++            self.last_token_usage = {
++                "prompt_tokens": getattr(response.usage, "prompt_tokens", 0),
++                "completion_tokens": getattr(response.usage, "completion_tokens", 0),
++            }
+         content = response.choices[0].message.content
+         return content or ""
+ 
+@@ -64,4 +70,9 @@ class OpenAIProvider(BaseLLMProvider):
+             max_tokens=max_tokens,
+             n=n,
+         )
++        if hasattr(response, "usage") and response.usage:
++            self.last_token_usage = {
++                "prompt_tokens": getattr(response.usage, "prompt_tokens", 0),
++                "completion_tokens": getattr(response.usage, "completion_tokens", 0),
++            }
+         return [choice.message.content or "" for choice in response.choices]
+diff --git a/src/retrieval/__pycache__/__init__.cpython-314.pyc b/src/retrieval/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index 69e2e6a..0000000
+Binary files a/src/retrieval/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/retrieval/__pycache__/base.cpython-314.pyc b/src/retrieval/__pycache__/base.cpython-314.pyc
+deleted file mode 100644
+index ac6f6dd..0000000
+Binary files a/src/retrieval/__pycache__/base.cpython-314.pyc and /dev/null differ
+diff --git a/src/retrieval/__pycache__/factory.cpython-314.pyc b/src/retrieval/__pycache__/factory.cpython-314.pyc
+deleted file mode 100644
+index 06e9c5f..0000000
+Binary files a/src/retrieval/__pycache__/factory.cpython-314.pyc and /dev/null differ
+diff --git a/src/retrieval/__pycache__/faiss_retriever.cpython-314.pyc b/src/retrieval/__pycache__/faiss_retriever.cpython-314.pyc
+deleted file mode 100644
+index 4b3fd7c..0000000
+Binary files a/src/retrieval/__pycache__/faiss_retriever.cpython-314.pyc and /dev/null differ
+diff --git a/src/retrieval/__pycache__/web_retriever.cpython-314.pyc b/src/retrieval/__pycache__/web_retriever.cpython-314.pyc
+deleted file mode 100644
+index 084a9b3..0000000
+Binary files a/src/retrieval/__pycache__/web_retriever.cpython-314.pyc and /dev/null differ
+diff --git a/src/retrieval/factory.py b/src/retrieval/factory.py
+index 8fa6820..a74ad76 100644
+--- a/src/retrieval/factory.py
++++ b/src/retrieval/factory.py
+@@ -42,12 +42,13 @@ def get_retriever(
+         resolved_embedder = embedder or SentenceTransformersEmbedder(
+             model_name=retrieval_cfg.embedding_model
+         )
++        use_numpy = force_numpy or (getattr(retrieval_cfg, "backend", "faiss") == "numpy")
+         retriever = FAISSRetriever(
+             embedder=resolved_embedder,
+             top_k=retrieval_cfg.top_k,
+             chunk_size=retrieval_cfg.chunk_size,
+             chunk_overlap=retrieval_cfg.chunk_overlap,
+-            force_numpy=force_numpy,
++            force_numpy=use_numpy,
+         )
+         retriever.index_context(context)
+         return retriever
+diff --git a/src/utils/__pycache__/__init__.cpython-314.pyc b/src/utils/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index a7af154..0000000
+Binary files a/src/utils/__pycache__/__init__.cpython-314.pyc and /dev/null differ
+diff --git a/src/utils/__pycache__/rate_limiter.cpython-314.pyc b/src/utils/__pycache__/rate_limiter.cpython-314.pyc
+deleted file mode 100644
+index 12fa003..0000000
+Binary files a/src/utils/__pycache__/rate_limiter.cpython-314.pyc and /dev/null differ
+diff --git a/src/utils/__pycache__/text_utils.cpython-314.pyc b/src/utils/__pycache__/text_utils.cpython-314.pyc
+deleted file mode 100644
+index 5fd22e7..0000000
+Binary files a/src/utils/__pycache__/text_utils.cpython-314.pyc and /dev/null differ

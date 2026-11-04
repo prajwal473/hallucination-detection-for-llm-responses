@@ -178,3 +178,22 @@ def test_aggregator_factory_fallback_when_model_missing(tmp_path):
     # When file doesn't exist, factory must gracefully fall back to WeightedEnsembleAggregator
     aggregator = get_aggregator(cfg)
     assert isinstance(aggregator, WeightedEnsembleAggregator)
+
+
+def test_logistic_calibrator_predict_proba_shape():
+    X_train = np.array([
+        [0.1, 1.0, 0.1, 1.0, 0.2, 1.0],
+        [0.9, 1.0, 0.9, 1.0, 0.8, 1.0],
+    ] * 5)
+    y_train = np.array([0, 1] * 5)
+    calibrator = LogisticCalibratorAggregator()
+    calibrator.fit(X_train, y_train)
+
+    X_test = np.array([
+        [0.1, 1.0, 0.1, 1.0, 0.2, 1.0],
+        [0.9, 1.0, 0.9, 1.0, 0.8, 1.0],
+        [0.5, 0.0, 0.5, 0.0, 0.5, 0.0],
+    ])
+    proba = calibrator.predict_proba(X_test)
+    assert proba.shape == (3, 2)
+    assert np.allclose(np.sum(proba, axis=1), 1.0)

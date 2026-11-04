@@ -149,16 +149,30 @@ def test_numpy_fallback_path():
 
 
 def test_faiss_index_if_installed():
+    import subprocess
     import sys
-    if sys.platform == "win32" and sys.version_info >= (3, 14):
-        pytest.skip("FAISS swigfaiss has known STATUS_INVALID_HANDLE incompatibility on Python 3.14+ on Windows.")
+
+    code = (
+        "import faiss\n"
+        "idx = faiss.IndexFlatIP(4)\n"
+        "del idx\n"
+    )
     try:
-        import faiss
-        # Verify that FAISS can actually allocate and use an index without C-level handle corruption
-        idx = faiss.IndexFlatIP(4)
-        del idx
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
     except Exception as e:
-        pytest.skip(f"FAISS is not installed or DLL failed to initialize: {e}")
+        pytest.skip(f"Subprocess probe failed to run: {e}")
+
+    if proc.returncode != 0:
+        pytest.skip(
+            f"FAISS subprocess probe failed with exit code {proc.returncode}. "
+            f"Stderr: {proc.stderr.strip()}"
+        )
+
     context = "Testing real FAISS index flat IP."
     retriever = FAISSRetriever(
         embedder=FakeEmbedder(),
@@ -166,8 +180,6 @@ def test_faiss_index_if_installed():
         force_numpy=False,
     )
     retriever.index_context(context)
-    if retriever._faiss_index is None:
-        pytest.skip("FAISS is not functional on this platform / Python runtime; fell back to NumPy.")
     assert retriever._faiss_index is not None
 
     claim = Claim(claim_id="c0", text="Testing FAISS", start_char=0, end_char=13)

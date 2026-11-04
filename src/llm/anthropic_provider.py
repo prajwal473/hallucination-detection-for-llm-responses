@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import List, Optional
-from anthropic import Anthropic
+import threading
+from typing import Any, Dict, List, Optional
 
 from src.llm.base import BaseLLMProvider
 from src.utils.rate_limiter import with_retry
@@ -24,7 +24,16 @@ class AnthropicProvider(BaseLLMProvider):
                 "Anthropic API key must be provided via constructor or ANTHROPIC_API_KEY environment variable."
             )
         self.model = model or os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
-        self.client = Anthropic(api_key=self.api_key)
+        try:
+            from anthropic import Anthropic
+            self.client = Anthropic(api_key=self.api_key)
+        except ImportError as e:
+            raise ImportError(
+                "The 'anthropic' package is required to use AnthropicProvider. "
+                "Install it with: pip install anthropic"
+            ) from e
+        self._thread_local = threading.local()
+        self.last_token_usage = None
 
     @with_retry(max_retries=3, initial_delay=1.0, backoff_factor=2.0)
     def generate(
@@ -44,6 +53,13 @@ class AnthropicProvider(BaseLLMProvider):
             kwargs["system"] = system_prompt
 
         response = self.client.messages.create(**kwargs)
+        if hasattr(response, "usage") and response.usage:
+            self.last_token_usage = {
+                "prompt_tokens": getattr(response.usage, "input_tokens", 0),
+                "completion_tokens": getattr(response.usage, "output_tokens", 0),
+            }
+        else:
+            self.last_token_usage = None
         parts = [block.text for block in response.content if hasattr(block, "text")]
         return "".join(parts)
 
@@ -55,6 +71,9 @@ class AnthropicProvider(BaseLLMProvider):
         max_tokens: int = 300,
     ) -> List[str]:
         samples: List[str] = []
+        tot_prompt = 0
+        tot_completion = 0
+        has_usage = False
         for _ in range(n):
             out = self.generate(
                 prompt=prompt,
@@ -62,4 +81,17 @@ class AnthropicProvider(BaseLLMProvider):
                 max_tokens=max_tokens,
             )
             samples.append(out)
+            u = self.last_token_usage
+            if isinstance(u, dict):
+                has_usage = True
+                tot_prompt += int(u.get("prompt_tokens", 0))
+                tot_completion += int(u.get("completion_tokens", 0))
+
+        if has_usage:
+            self.last_token_usage = {
+                "prompt_tokens": tot_prompt,
+                "completion_tokens": tot_completion,
+            }
+        else:
+            self.last_token_usage = None
         return samples

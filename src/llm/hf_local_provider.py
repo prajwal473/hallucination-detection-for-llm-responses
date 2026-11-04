@@ -21,6 +21,7 @@ class HFLocalProvider(BaseLLMProvider):
         self.device = device or os.getenv("HF_DEVICE", "cpu")
         self._pipeline = None
         self._tokenizer = None
+        self.last_token_usage = None
 
     def _get_pipeline(self):
         if self._pipeline is None:
@@ -79,7 +80,17 @@ class HFLocalProvider(BaseLLMProvider):
             temperature=max(temperature, 1e-4) if do_sample else None,
             return_full_text=False,
         )
-        return outputs[0]["generated_text"].strip()
+        gen_text = outputs[0]["generated_text"].strip()
+        try:
+            p_toks = len(tokenizer.encode(formatted_prompt))
+            c_toks = len(tokenizer.encode(gen_text))
+            self.last_token_usage = {
+                "prompt_tokens": p_toks,
+                "completion_tokens": c_toks,
+            }
+        except Exception:
+            self.last_token_usage = None
+        return gen_text
 
     def generate_samples(
         self,
@@ -89,6 +100,9 @@ class HFLocalProvider(BaseLLMProvider):
         max_tokens: int = 300,
     ) -> List[str]:
         samples: List[str] = []
+        tot_prompt = 0
+        tot_completion = 0
+        has_usage = False
         for _ in range(n):
             out = self.generate(
                 prompt=prompt,
@@ -96,4 +110,17 @@ class HFLocalProvider(BaseLLMProvider):
                 max_tokens=max_tokens,
             )
             samples.append(out)
+            u = self.last_token_usage
+            if isinstance(u, dict):
+                has_usage = True
+                tot_prompt += int(u.get("prompt_tokens", 0))
+                tot_completion += int(u.get("completion_tokens", 0))
+
+        if has_usage:
+            self.last_token_usage = {
+                "prompt_tokens": tot_prompt,
+                "completion_tokens": tot_completion,
+            }
+        else:
+            self.last_token_usage = None
         return samples

@@ -27,6 +27,7 @@ class MockLLMProvider(BaseLLMProvider):
         self.default_response = default_response
         self.simulate_error = simulate_error
         self.call_history: List[Dict[str, Any]] = []
+        self.last_token_usage = None
 
     def generate(
         self,
@@ -43,6 +44,10 @@ class MockLLMProvider(BaseLLMProvider):
                 "max_tokens": max_tokens,
             }
         )
+        self.last_token_usage = {
+            "prompt_tokens": max(1, len(prompt.split()) * 2),
+            "completion_tokens": max(1, len(self.default_response.split()) * 2),
+        }
 
         if self.simulate_error is not None:
             raise self.simulate_error
@@ -133,6 +138,11 @@ class MockLLMProvider(BaseLLMProvider):
                 "action": "generate_samples",
             }
         )
+
+        self.last_token_usage = {
+            "prompt_tokens": max(1, len(prompt.split()) * 2),
+            "completion_tokens": max(1, n * 20),
+        }
 
         if self.simulate_error is not None:
             raise self.simulate_error

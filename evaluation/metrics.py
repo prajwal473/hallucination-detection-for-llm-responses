@@ -110,6 +110,39 @@ def find_optimal_threshold(
     return best_thresh
 
 
+def map_verdict_to_risk(verdict: Any, confidence: float = 0.0, error: bool = False) -> Optional[float]:
+    """Single unified risk mapping function used across scoring and evaluation.
+
+    Mapping:
+      - error == True -> None
+      - Supported -> 0.5 - 0.5 * confidence
+      - Contradicted -> 0.5 + 0.5 * confidence
+      - Unverifiable with confidence > 0 -> 0.5
+      - Unverifiable with confidence == 0 (abstention) -> None
+      - Other / unparseable -> None
+
+    A weakly contradicted claim (e.g. confidence 0.1) scores 0.55 > 0.5.
+    """
+    if error:
+        return None
+
+    if hasattr(verdict, "value"):
+        v_str = str(verdict.value).strip().lower()
+    else:
+        v_str = str(verdict).strip().lower()
+
+    c = float(confidence)
+    if "supp" in v_str:
+        return float(0.5 - 0.5 * c)
+    elif "contra" in v_str:
+        return float(0.5 + 0.5 * c)
+    elif "unverif" in v_str:
+        if c > 0.0:
+            return 0.5
+        return None
+    return None
+
+
 def aggregate_claim_risks(
     risks: Sequence[float],
     method: str = "mean",
@@ -186,21 +219,26 @@ def score_record(
             scores[d] = None  # Abstention
             feats.extend([0.5, 0.0])
 
-    # Ensemble score
+    # Ensemble score: pipeline's claim-level ensemble aggregated across claims
     rep = record.get("report")
     ens_score = None
-    if rep and isinstance(rep, dict) and "metadata" in rep:
-        alt = rep.get("metadata", {}).get("alternative_scores", {})
-        if ensemble_agg in alt:
-            ens_score = float(alt[ensemble_agg])
-        elif "overall_score" in rep:
-            ens_score = float(rep["overall_score"])
+    if rep and isinstance(rep, dict) and "claims" in rep:
+        claims = rep.get("claims", [])
+        claim_scores = [
+            float(c["hallucination_score"])
+            for c in claims
+            if isinstance(c, dict) and c.get("hallucination_score") is not None
+        ]
+        if claim_scores:
+            ens_score = aggregate_claim_risks(claim_scores, method=ensemble_agg)
+        elif len(claims) == 0:
+            ens_score = 0.0
 
     if ens_score is None:
         raw_ens = record.get("detector_scores", {}).get("weighted_ensemble")
-        ens_score = float(raw_ens) if raw_ens is not None else 0.5
+        ens_score = float(raw_ens) if raw_ens is not None else None
 
-    scores["weighted_ensemble"] = float(ens_score)
+    scores["weighted_ensemble"] = ens_score
     calibrator_features = np.array(feats, dtype=np.float32)
 
     return scores, calibrator_features

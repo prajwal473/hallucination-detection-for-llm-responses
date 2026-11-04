@@ -1,0 +1,18 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.14.5, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collecting ... collected 131 items / 130 deselected / 1 selected
+
+tests/test_nli_detector.py::test_real_deberta_nli_cross_encoder PASSED   [100%]
+
+============================== warnings summary ===============================
+tests/test_nli_detector.py::test_real_deberta_nli_cross_encoder
+  C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 1 passed, 130 deselected, 1 warning in 43.70s ================

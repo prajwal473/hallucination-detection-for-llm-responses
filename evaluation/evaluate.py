@@ -22,6 +22,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import GroupKFold
 
 from evaluation.benchmark_loaders import EvalExample, load_benchmark
@@ -32,8 +33,8 @@ from evaluation.metrics import (
     compute_sentence_scores,
     find_optimal_threshold,
     format_metric,
+    map_verdict_to_risk,
     score_record,
-    _fast_auroc,
 )
 from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
 from src.aggregation.logistic_calibrator import LogisticCalibratorAggregator
@@ -78,6 +79,41 @@ def resolve_model_name(provider: str, model_arg: Optional[str] = None, config: O
         return "default"
 
 
+def estimate_cost(
+    provider: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    pricing_config: Optional[Dict[str, Any]] = None,
+) -> Optional[float]:
+    """Calculate estimated cost in USD based on config.pricing table.
+
+    Returns None ('unknown') if model is not configured in pricing table or table is empty.
+    """
+    if not pricing_config:
+        return None
+
+    model_key = model.lower()
+    matched = None
+    for k, p in pricing_config.items():
+        if k.lower() in model_key or model_key in k.lower():
+            matched = p
+            break
+
+    if matched is None:
+        return None
+
+    if isinstance(matched, dict):
+        in_price = float(matched.get("input_per_million", 0.0))
+        out_price = float(matched.get("output_per_million", 0.0))
+    else:
+        in_price = float(getattr(matched, "input_per_million", 0.0))
+        out_price = float(getattr(matched, "output_per_million", 0.0))
+
+    cost = (prompt_tokens * in_price + completion_tokens * out_price) / 1_000_000.0
+    return round(cost, 6)
+
+
 class CallBudgetExceededException(BaseException):
     """Raised when the maximum LLM call budget is reached.
 
@@ -88,7 +124,7 @@ class CallBudgetExceededException(BaseException):
 
 
 class CallCountingLLMProvider(BaseLLMProvider):
-    """Thread-safe wrapper that counts calls and enforces hard budget limits.
+    """Thread-safe wrapper that counts calls, tracks token usage, and enforces hard budget limits.
 
     Cost accounting convention:
       - generate: 1 API call
@@ -97,6 +133,11 @@ class CallCountingLLMProvider(BaseLLMProvider):
           * Anthropic and HF providers loop internally making N distinct HTTP requests -> counted as N calls.
           * OpenAI supports batched sampling in a single API call (n=n) -> counted as 1 call.
           * Mock simulates single-request dispatch -> counted as 1 call.
+
+    Note on retries:
+      Provider-internal retries (e.g. exponential backoff on HTTP 429/5xx) are handled inside
+      the provider and are not counted as separate pipeline calls in total_calls.
+      Only top-level invocations by the evaluation pipeline are tracked.
     """
 
     def __init__(self, provider: BaseLLMProvider, max_calls: Optional[int] = None) -> None:
@@ -104,6 +145,13 @@ class CallCountingLLMProvider(BaseLLMProvider):
         self.total_calls: int = 0
         self.max_calls = max_calls
         self._lock = threading.Lock()
+        self.total_prompt_tokens: int = 0
+        self.total_completion_tokens: int = 0
+        self.has_tracked_tokens: bool = False
+
+    @property
+    def last_token_usage(self) -> Optional[Dict[str, int]]:
+        return getattr(self.provider, "last_token_usage", None)
 
     def _increment_and_check(self, calls: int = 1) -> None:
         with self._lock:
@@ -117,6 +165,14 @@ class CallCountingLLMProvider(BaseLLMProvider):
                     f"LLM call budget exceeded: {self.total_calls} > {self.max_calls}"
                 )
 
+    def _accumulate_tokens(self) -> None:
+        usage = getattr(self.provider, "last_token_usage", None)
+        if isinstance(usage, dict):
+            with self._lock:
+                self.has_tracked_tokens = True
+                self.total_prompt_tokens += int(usage.get("prompt_tokens", 0))
+                self.total_completion_tokens += int(usage.get("completion_tokens", 0))
+
     def generate(
         self,
         prompt: str,
@@ -125,12 +181,14 @@ class CallCountingLLMProvider(BaseLLMProvider):
         max_tokens: int = 500,
     ) -> str:
         self._increment_and_check(1)
-        return self.provider.generate(
+        res = self.provider.generate(
             prompt=prompt,
             system_prompt=system_prompt,
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        self._accumulate_tokens()
+        return res
 
     def generate_samples(
         self,
@@ -145,12 +203,14 @@ class CallCountingLLMProvider(BaseLLMProvider):
         else:
             calls = 1
         self._increment_and_check(calls)
-        return self.provider.generate_samples(
+        res = self.provider.generate_samples(
             prompt=prompt,
             n=n,
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        self._accumulate_tokens()
+        return res
 
     def generate_structured(
         self,
@@ -161,42 +221,29 @@ class CallCountingLLMProvider(BaseLLMProvider):
         max_tokens: int = 500,
     ) -> Any:
         self._increment_and_check(1)
-        return self.provider.generate_structured(
+        res = self.provider.generate_structured(
             prompt=prompt,
             response_model=response_model,
             system_prompt=system_prompt,
             temperature=temperature,
             max_tokens=max_tokens,
         )
-
-
-def compute_claim_risk(res: Optional[DetectorResult]) -> Tuple[Optional[float], bool]:
-    """Convert a single detector result into (risk, has_voted)."""
-    if res is None or res.error:
-        return (None, False)
-
-    if res.verdict == ClaimVerdict.SUPPORTED:
-        return (0.5 - 0.5 * res.confidence, True)
-    elif res.verdict == ClaimVerdict.CONTRADICTED:
-        return (0.5 + 0.5 * res.confidence, True)
-    elif res.verdict == ClaimVerdict.UNVERIFIABLE:
-        if res.confidence == 0.0:
-            return (None, False)  # Abstention
-        return (0.5, True)
-    return (None, False)
+        self._accumulate_tokens()
+        return res
 
 
 def extract_detector_claim_risks(report: HallucinationReport) -> Dict[str, List[float]]:
-    """Extract list of valid non-abstaining claim risks per detector."""
+    """Extract list of valid non-abstaining claim risks per detector using unified map_verdict_to_risk."""
     detectors = report.metadata.get("detectors_used", ["nli", "llm_judge", "self_consistency"])
     detector_risks: Dict[str, List[float]] = {d: [] for d in detectors}
 
     for cv in report.claims:
         for det_name in detectors:
             det_res = cv.detector_results.get(det_name)
-            risk, has_voted = compute_claim_risk(det_res)
-            if has_voted and risk is not None:
-                detector_risks[det_name].append(risk)
+            if det_res is not None:
+                risk = map_verdict_to_risk(det_res.verdict, det_res.confidence, error=det_res.error)
+                if risk is not None:
+                    detector_risks[det_name].append(risk)
 
     return detector_risks
 
@@ -267,7 +314,6 @@ class EvaluationRunner:
         resume: bool = True,
         use_fixtures: bool = False,
         dry_run: bool = False,
-        install_calibrator: bool = False,
         pipeline: Optional[HallucinationDetector] = None,
         embedder: Optional[Any] = None,
         nli_predict_fn: Optional[Any] = None,
@@ -282,13 +328,13 @@ class EvaluationRunner:
         self.resume = resume
         self.use_fixtures = use_fixtures
         self.dry_run = dry_run
-        self.install_calibrator = install_calibrator
         self.max_llm_calls = max_llm_calls
         self.is_partial: bool = False
 
         # Load pipeline configuration
         self.config = load_config(config_path)
         self.config.default_llm_provider = provider
+        self.config.retrieval.backend = "numpy"
 
         # Resolve model name with strict precedence: CLI flag > ENV VAR > config/default
         self.model_name = resolve_model_name(provider=provider, model_arg=model, config=self.config)
@@ -322,6 +368,10 @@ class EvaluationRunner:
             self.counting_llm = None
             self.pipeline = None
             return
+
+        # Verify resume cache if present: fail fast with error on fingerprint mismatch (no overwrite)
+        if self.resume and self.outputs_path.exists():
+            self._load_cached_outputs()
 
         # Strict provider initialization: never silently fall back to mock when non-mock is requested
         allow_mock = (provider == "mock")
@@ -393,8 +443,10 @@ class EvaluationRunner:
             with open(self.outputs_path, "r", encoding="utf-8") as f:
                 lines = [line.strip() for line in f if line.strip()]
         except Exception as e:
-            logger.warning("Error reading cached outputs (%s); starting fresh.", e)
-            return cached
+            raise ValueError(
+                f"Error reading existing cache file '{self.outputs_path}': {e}. "
+                "Refusing to resume or silently restart. Run with --no-resume to recompute from scratch."
+            )
 
         if not lines:
             return cached
@@ -404,13 +456,16 @@ class EvaluationRunner:
             try:
                 record = json.loads(line)
             except Exception as e:
-                raise ValueError(f"Invalid JSON record at line {line_num} in '{self.outputs_path}': {e}")
+                raise ValueError(
+                    f"Invalid JSON record at line {line_num} in '{self.outputs_path}': {e}. "
+                    "Refusing to resume or overwrite outputs.jsonl. Run with --no-resume to recompute from scratch."
+                )
 
             rec_fp = record.get("fingerprint")
             if rec_fp is None:
                 raise ValueError(
                     f"Record '{record.get('id', f'line_{line_num}')}' in '{self.outputs_path}' is missing a run fingerprint. "
-                    "Cannot safely resume. Run with --no-resume to recompute from scratch."
+                    "Refusing to resume or overwrite outputs.jsonl. Run with --no-resume to recompute from scratch."
                 )
 
             mismatches = []
@@ -423,7 +478,8 @@ class EvaluationRunner:
                 raise ValueError(
                     f"Run fingerprint mismatch on resume for '{self.outputs_path}' at record '{record.get('id')}'!\n"
                     f"Differences:\n{diff_str}\n\n"
-                    f"Run with --no-resume to recompute from scratch or specify a new --out-dir."
+                    f"Refusing to resume or overwrite existing outputs.jsonl. "
+                    f"Run with --no-resume to recompute from scratch or specify a different --out-dir."
                 )
 
             cached[record["id"]] = record
@@ -548,7 +604,7 @@ class EvaluationRunner:
                         labels.append(r["label"])
 
                 if len(np.unique(labels)) >= 2:
-                    auroc = _fast_auroc(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float))
+                    auroc = float(roc_auc_score(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float)))
                     if auroc > best_auroc:
                         best_auroc = auroc
                         best_method = method
@@ -581,7 +637,7 @@ class EvaluationRunner:
                     labels.append(r["label"])
 
             if len(np.unique(labels)) >= 2:
-                auroc = _fast_auroc(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float))
+                auroc = float(roc_auc_score(np.asarray(labels, dtype=int), np.asarray(scores, dtype=float)))
                 if auroc > best_auroc:
                     best_auroc = auroc
                     best_agg = agg
@@ -657,16 +713,9 @@ class EvaluationRunner:
         calibrator.model.fit(X, y)
         calibrator.is_fitted = True
 
-        # Save to output directory
+        # Always save to output directory
         out_cal_path = self.out_dir / "calibrator.joblib"
         calibrator.save(out_cal_path)
-
-        if self.install_calibrator:
-            models_dir = Path("models")
-            models_dir.mkdir(parents=True, exist_ok=True)
-            installed_path = models_dir / "logistic_calibrator.joblib"
-            shutil.copyfile(out_cal_path, installed_path)
-            print(f"[Calibrator Installation] Installed trained calibrator to '{installed_path}'")
 
         chosen_method = "weighted_ensemble"
         if cv_auroc > ensemble_dev_auroc:
@@ -703,6 +752,23 @@ class EvaluationRunner:
         valid_test = [r for r in test_records if r.get("error") is None]
         total_failures = len(test_records) - len(valid_test)
 
+        has_tokens = bool(self.counting_llm and self.counting_llm.has_tracked_tokens)
+        total_prompt = self.counting_llm.total_prompt_tokens if (self.counting_llm and has_tokens) else None
+        total_completion = self.counting_llm.total_completion_tokens if (self.counting_llm and has_tokens) else None
+        total_tokens = (total_prompt + total_completion) if (has_tokens and total_prompt is not None and total_completion is not None) else None
+        pricing_dict = getattr(self.config, "pricing", {})
+        est_cost = (
+            estimate_cost(
+                self.provider_name,
+                self.model_name,
+                total_prompt or 0,
+                total_completion or 0,
+                pricing_dict,
+            )
+            if has_tokens
+            else None
+        )
+
         results: Dict[str, Any] = {
             "dataset": self.dataset,
             "provider": self.provider_name,
@@ -718,6 +784,13 @@ class EvaluationRunner:
             "is_partial": self.is_partial,
             "max_llm_calls": self.max_llm_calls,
             "total_llm_calls_used": self.counting_llm.total_calls if self.counting_llm else 0,
+            "token_usage": {
+                "prompt_tokens": total_prompt,
+                "completion_tokens": total_completion,
+                "total_tokens": total_tokens,
+                "estimated_cost_usd": est_cost if est_cost is not None else "unknown",
+            },
+            "class_balance": getattr(self, "class_balance", {}),
             "fingerprint": self.fingerprint,
             "methods": {},
             "common_subset": {},
@@ -835,16 +908,18 @@ class EvaluationRunner:
                 for c in claims:
                     span = (c.get("claim", {}).get("start_char", 0), c.get("claim", {}).get("end_char", 0))
                     if m == "weighted_ensemble":
-                        risk = c.get("hallucination_score", 0.0)
+                        risk = c.get("hallucination_score")
+                        if risk is not None:
+                            claim_spans_risks.append((span, float(risk)))
                     else:
                         d_res = c.get("detector_results", {}).get(m)
                         if d_res:
                             v = d_res.get("verdict")
                             conf = d_res.get("confidence", 0.0)
-                            risk = (0.5 - 0.5 * conf) if v == "Supported" else ((0.5 + 0.5 * conf) if v == "Contradicted" else 0.5)
-                        else:
-                            risk = 0.5
-                    claim_spans_risks.append((span, float(risk)))
+                            err = d_res.get("error", False)
+                            mapped = map_verdict_to_risk(v, conf, error=err)
+                            if mapped is not None:
+                                claim_spans_risks.append((span, float(mapped)))
 
                 valid_sent_scores, _ = compute_sentence_scores(spans, claim_spans_risks)
                 for s_idx, s_score in valid_sent_scores:
@@ -865,16 +940,18 @@ class EvaluationRunner:
                 for c in claims:
                     span = (c.get("claim", {}).get("start_char", 0), c.get("claim", {}).get("end_char", 0))
                     if m == "weighted_ensemble":
-                        risk = c.get("hallucination_score", 0.0)
+                        risk = c.get("hallucination_score")
+                        if risk is not None:
+                            claim_spans_risks.append((span, float(risk)))
                     else:
                         d_res = c.get("detector_results", {}).get(m)
                         if d_res:
                             v = d_res.get("verdict")
                             conf = d_res.get("confidence", 0.0)
-                            risk = (0.5 - 0.5 * conf) if v == "Supported" else ((0.5 + 0.5 * conf) if v == "Contradicted" else 0.5)
-                        else:
-                            risk = 0.5
-                    claim_spans_risks.append((span, float(risk)))
+                            err = d_res.get("error", False)
+                            mapped = map_verdict_to_risk(v, conf, error=err)
+                            if mapped is not None:
+                                claim_spans_risks.append((span, float(mapped)))
 
                 valid_sent_scores, uncovered = compute_sentence_scores(spans, claim_spans_risks)
                 if m == "weighted_ensemble":
@@ -918,6 +995,22 @@ class EvaluationRunner:
 
     def generate_markdown_report(self, results: Dict[str, Any]) -> str:
         """Render results dictionary into a comprehensive Markdown table."""
+        tokens_info = results.get("token_usage", {})
+        tot_t = tokens_info.get("total_tokens")
+        p_t = tokens_info.get("prompt_tokens")
+        c_t = tokens_info.get("completion_tokens")
+        cost_val = tokens_info.get("estimated_cost_usd")
+        if isinstance(cost_val, (int, float)):
+            cost_str = f"${cost_val:.4f}"
+        else:
+            cost_str = "unknown"
+
+        if tot_t is None:
+            token_str = "unknown"
+        else:
+            sim_label = " simulated" if results.get("provider") == "mock" else ""
+            token_str = f"{tot_t:,}{sim_label} tokens ({p_t:,} prompt, {c_t:,} completion)"
+
         lines = [
             f"# Evaluation Results: {results['dataset'].upper()}",
             f"- **Provider / Model**: `{results['provider']}` / `{results.get('model', 'default')}`",
@@ -925,7 +1018,20 @@ class EvaluationRunner:
             f"- **Chosen Method**: `{results['chosen_aggregation']}`",
             f"- **Samples**: {results['total_examples']} total ({results['dev_count']} dev / {results['test_count']} test)",
             f"- **Valid Test Evaluated**: {results.get('valid_test_count', 0)} (Failed: {results.get('failed_test_count', 0)})",
+            f"- **LLM Calls Used**: {results.get('total_llm_calls_used', 0)}",
+            f"- **Token Usage**: {token_str} | Estimated Cost: {cost_str}",
         ]
+
+        cb = results.get("class_balance", {})
+        if cb:
+            cb_str = f"{cb.get('positives', 0)} positive ({cb.get('positive_fraction', 0):.1%}) / {cb.get('negatives', 0)} negative ({cb.get('negative_fraction', 0):.1%})"
+            lines.append(f"- **Response Class Balance**: {cb_str}")
+            if cb.get("negative_fraction", 1.0) < 0.10:
+                lines.extend([
+                    "",
+                    "> [!WARNING]",
+                    f"> **SEVERE CLASS IMBALANCE**: Negatives comprise only {cb.get('negative_fraction', 0):.1%} of examples (< 10%).",
+                ])
 
         if results.get("is_partial"):
             lines.extend([
@@ -1019,8 +1125,36 @@ class EvaluationRunner:
         n_test = len(test)
 
         ce_calls = n_total if self.config.claim_extraction.method == "llm" else 0
-        est_claims_per_example = 3
-        judge_calls = (n_total * est_claims_per_example) if self.config.detectors.llm_judge.enabled else 0
+
+        # Estimate claims per response by inspecting first 5 examples
+        from src.claim_extraction.rule_extractor import split_into_sentences
+        sample_5 = examples[:5]
+        is_wikibio = "wikibio" in self.dataset.lower()
+
+        if is_wikibio:
+            sent_counts = [
+                len(e.sentence_spans) if e.sentence_spans else len(split_into_sentences(e.response))
+                for e in sample_5
+            ]
+            avg_claims = float(np.mean(sent_counts)) if sent_counts else 3.0
+            est_claims_per_example = max(1.0, round(avg_claims, 1))
+            assumption_msg = (
+                f"Sampled from first {len(sample_5)} responses: sentence counts={sent_counts}, "
+                f"mean={est_claims_per_example:.1f} claims/response (WikiBio sentence-level granularity)"
+            )
+        else:
+            sent_counts = [
+                len(split_into_sentences(e.response))
+                for e in sample_5
+            ]
+            avg_claims = float(np.mean(sent_counts)) if sent_counts else 1.0
+            est_claims_per_example = max(1.0, min(2.0, round(avg_claims, 1)))
+            assumption_msg = (
+                f"Sampled from first {len(sample_5)} responses: sentence counts={sent_counts}, "
+                f"estimated={est_claims_per_example:.1f} claims/response (QA short answer expected 1-2 claims)"
+            )
+
+        judge_calls = round(n_total * est_claims_per_example) if self.config.detectors.llm_judge.enabled else 0
 
         # Cost accounting: OpenAI n=n is 1 API call; Anthropic & HF loop internally (n calls)
         if "anthropic" in self.provider_name.lower() or "hf" in self.provider_name.lower():
@@ -1028,7 +1162,7 @@ class EvaluationRunner:
         else:
             sc_calls_per_sample = 1
 
-        if "wikibio" in self.dataset.lower() or not self.config.detectors.self_consistency.enabled:
+        if is_wikibio or not self.config.detectors.self_consistency.enabled:
             sc_calls = 0
         else:
             sc_calls = n_total * sc_calls_per_sample
@@ -1042,6 +1176,13 @@ class EvaluationRunner:
         print(f"Target Dataset:        {self.dataset} ({meta.get('data_source', 'unknown').upper()})")
         print(f"Requested Examples:    {self.max_examples}")
         print(f"Loaded Examples:       {n_total} ({n_dev} dev / {n_test} test)")
+        positives = sum(1 for e in examples if e.label == 1)
+        negatives = sum(1 for e in examples if e.label == 0)
+        pos_frac = (positives / n_total) if n_total > 0 else 0.0
+        neg_frac = (negatives / n_total) if n_total > 0 else 0.0
+        print(f"Class Balance:         {positives} pos ({pos_frac:.1%}) / {negatives} neg ({neg_frac:.1%})")
+        if neg_frac < 0.10:
+            print(f"> [!WARNING] Class balance: negatives={negatives}/{n_total} ({neg_frac:.1%} < 10%)")
         print(f"LLM Provider:          {self.provider_name} (Model: {self.model_name})")
         print(f"Hard Call Budget:      {self.max_llm_calls or 'Unlimited'}")
         print("-" * 60)
@@ -1053,7 +1194,8 @@ class EvaluationRunner:
         print("-" * 60)
         print("Estimated Resource Consumption:")
         print(f"  • Claim Extraction:    {ce_calls:4d} calls")
-        print(f"  • LLM Judge:           {judge_calls:4d} calls (est. {est_claims_per_example} claims/resp)")
+        print(f"  • Estimation Assumption: {assumption_msg}")
+        print(f"  • LLM Judge:           {judge_calls:4d} calls (est. {est_claims_per_example:.1f} claims/resp)")
         print(f"  • Self-Consistency:    {sc_calls:4d} calls (accounting: {sc_calls_per_sample} call/example for {self.provider_name})")
         print("  ----------------------------------------")
         print(f"  • Estimated LLM calls: {total_calls:4d} API calls")
@@ -1078,6 +1220,30 @@ class EvaluationRunner:
             verbalize_answers=verbalize,
             return_metadata=True,
         )
+
+        positives = sum(1 for e in examples if e.label == 1)
+        negatives = sum(1 for e in examples if e.label == 0)
+        total_e = len(examples)
+        pos_frac = (positives / total_e) if total_e > 0 else 0.0
+        neg_frac = (negatives / total_e) if total_e > 0 else 0.0
+        self.class_balance = {
+            "total": total_e,
+            "positives": positives,
+            "negatives": negatives,
+            "positive_fraction": round(pos_frac, 4),
+            "negative_fraction": round(neg_frac, 4),
+        }
+        print(
+            f"[Class Balance] Total: {total_e} | Positives (hallucinated): {positives} "
+            f"({pos_frac:.1%}) | Negatives (factual): {negatives} ({neg_frac:.1%})"
+        )
+        if neg_frac < 0.10:
+            warning_msg = (
+                f"Class balance warning: Negative class (factual, label=0) is {negatives}/{total_e} "
+                f"({neg_frac:.1%} < 10%). Severe class imbalance may distort precision and AUROC metrics."
+            )
+            logger.warning(warning_msg)
+            print(f"> [!WARNING] {warning_msg}")
 
         # 2. Partition into dev and test splits strictly by group_id
         dev_examples, test_examples = split_dev_test(
@@ -1209,11 +1375,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Calculate and print resource estimates without running any API calls or initializing providers.",
     )
     parser.add_argument(
-        "--install-calibrator",
-        action="store_true",
-        help="Copy trained dev calibrator to models/logistic_calibrator.joblib.",
-    )
-    parser.add_argument(
         "--max-llm-calls",
         type=int,
         default=None,
@@ -1239,7 +1400,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             resume=args.resume,
             use_fixtures=args.use_fixtures,
             dry_run=args.dry_run,
-            install_calibrator=args.install_calibrator,
             max_llm_calls=args.max_llm_calls,
         )
         runner.execute()

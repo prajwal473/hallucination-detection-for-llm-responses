@@ -1,0 +1,111 @@
+﻿On branch master
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	deleted:    evaluation/__pycache__/__init__.cpython-314.pyc
+	deleted:    evaluation/__pycache__/benchmark_loaders.cpython-314.pyc
+	deleted:    evaluation/__pycache__/error_analysis.cpython-314.pyc
+	deleted:    evaluation/__pycache__/evaluate.cpython-314.pyc
+	deleted:    evaluation/__pycache__/inspect_outputs.cpython-314.pyc
+	deleted:    evaluation/__pycache__/metrics.cpython-314.pyc
+	deleted:    evaluation/__pycache__/offline.cpython-314.pyc
+	deleted:    evaluation_results/halueval_qa/error_analysis.md
+	deleted:    evaluation_results/halueval_qa/mock_default/calibrator.joblib
+	deleted:    evaluation_results/halueval_qa/mock_default/error_analysis.md
+	deleted:    evaluation_results/halueval_qa/mock_default/outputs.jsonl
+	deleted:    evaluation_results/halueval_qa/mock_default/results.json
+	deleted:    evaluation_results/halueval_qa/mock_default/results.md
+	deleted:    evaluation_results/halueval_qa/outputs.jsonl
+	deleted:    evaluation_results/halueval_qa/results.json
+	deleted:    evaluation_results/halueval_qa/results.md
+	deleted:    src/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/__pycache__/config.cpython-314.pyc
+	deleted:    src/__pycache__/models.cpython-314.pyc
+	deleted:    src/__pycache__/pipeline.cpython-314.pyc
+	deleted:    src/__pycache__/rendering.cpython-314.pyc
+	deleted:    src/aggregation/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/aggregation/__pycache__/base.cpython-314.pyc
+	deleted:    src/aggregation/__pycache__/factory.cpython-314.pyc
+	deleted:    src/aggregation/__pycache__/logistic_calibrator.cpython-314.pyc
+	deleted:    src/aggregation/__pycache__/weighted_ensemble.cpython-314.pyc
+	deleted:    src/claim_extraction/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/claim_extraction/__pycache__/base.cpython-314.pyc
+	deleted:    src/claim_extraction/__pycache__/llm_extractor.cpython-314.pyc
+	deleted:    src/claim_extraction/__pycache__/rule_extractor.cpython-314.pyc
+	deleted:    src/detectors/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/detectors/__pycache__/base.cpython-314.pyc
+	deleted:    src/detectors/__pycache__/factory.cpython-314.pyc
+	deleted:    src/detectors/__pycache__/llm_judge.cpython-314.pyc
+	deleted:    src/detectors/__pycache__/nli_detector.cpython-314.pyc
+	deleted:    src/detectors/__pycache__/self_consistency.cpython-314.pyc
+	deleted:    src/llm/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/llm/__pycache__/anthropic_provider.cpython-314.pyc
+	deleted:    src/llm/__pycache__/base.cpython-314.pyc
+	deleted:    src/llm/__pycache__/factory.cpython-314.pyc
+	deleted:    src/llm/__pycache__/hf_local_provider.cpython-314.pyc
+	deleted:    src/llm/__pycache__/mock.cpython-314.pyc
+	deleted:    src/llm/__pycache__/openai_provider.cpython-314.pyc
+	deleted:    src/retrieval/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/retrieval/__pycache__/base.cpython-314.pyc
+	deleted:    src/retrieval/__pycache__/factory.cpython-314.pyc
+	deleted:    src/retrieval/__pycache__/faiss_retriever.cpython-314.pyc
+	deleted:    src/retrieval/__pycache__/web_retriever.cpython-314.pyc
+	deleted:    src/utils/__pycache__/__init__.cpython-314.pyc
+	deleted:    src/utils/__pycache__/rate_limiter.cpython-314.pyc
+	deleted:    src/utils/__pycache__/text_utils.cpython-314.pyc
+	deleted:    tests/__pycache__/__init__.cpython-314.pyc
+	deleted:    tests/__pycache__/conftest.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/helpers.cpython-314.pyc
+	deleted:    tests/__pycache__/test_aggregation.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_aggregation.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_app_smoke.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_app_smoke.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_claim_extraction.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_claim_extraction.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_cli.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_cli.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_config.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_config.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_evaluation.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_evaluation.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_llm.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_llm.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_llm_judge.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_llm_judge.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_models.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_models.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_nli_detector.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_nli_detector.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_pipeline_integration.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_pipeline_integration.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_rendering.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_rendering.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_retrieval.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_retrieval.cpython-314-pytest-9.2.0.pyc
+	deleted:    tests/__pycache__/test_self_consistency.cpython-314-pytest-9.1.1.pyc
+	deleted:    tests/__pycache__/test_self_consistency.cpython-314-pytest-9.2.0.pyc
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   README.md
+	modified:   configs/default.yaml
+	modified:   evaluation/benchmark_loaders.py
+	modified:   evaluation/evaluate.py
+	modified:   evaluation/inspect_outputs.py
+	modified:   evaluation/metrics.py
+	modified:   src/aggregation/logistic_calibrator.py
+	modified:   src/config.py
+	modified:   src/llm/anthropic_provider.py
+	modified:   src/llm/mock.py
+	modified:   src/llm/openai_provider.py
+	modified:   src/retrieval/factory.py
+	modified:   tests/conftest.py
+	modified:   tests/test_aggregation.py
+	modified:   tests/test_evaluation.py
+	modified:   tests/test_llm.py
+	modified:   tests/test_retrieval.py
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	.gitignore
+

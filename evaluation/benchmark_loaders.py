@@ -115,15 +115,79 @@ def subsample_paired_groups(
     return chosen_examples
 
 
-def verbalize_qa_response(question: str, answer: str) -> str:
-    """Build a declarative statement incorporating question context if answer is a short phrase."""
-    if not answer or not question:
-        return answer
-    words = answer.strip().split()
-    if len(words) > 6 and answer.strip().endswith((".", "!", "?")):
-        return answer.strip()
-    q_clean = question.strip().rstrip("?.")
-    return f"{q_clean}: {answer.strip()}."
+def find_sentence_char_spans(text: str, sentences: List[str]) -> List[Tuple[int, int]]:
+    """Locate non-overlapping character spans for pre-tokenized sentences in original text.
+
+    Raises:
+        ValueError: If any sentence cannot be found in text starting from cursor.
+    """
+    spans: List[Tuple[int, int]] = []
+    cursor = 0
+    for sent in sentences:
+        pos = text.find(sent, cursor)
+        if pos == -1:
+            s_clean = sent.strip()
+            pos = text.find(s_clean, cursor)
+            if pos == -1:
+                raise ValueError(
+                    f"Sentence '{sent}' could not be located in text at cursor position {cursor}."
+                )
+            end = pos + len(s_clean)
+        else:
+            end = pos + len(sent)
+        spans.append((pos, end))
+        cursor = end
+    return spans
+
+
+def extract_wikibio_subject(wiki_bio_text: str = "", first_sentence: str = "") -> str:
+    """Deterministically extract the biographical subject name from wiki_bio_text.
+
+    Derives the subject strictly from wiki_bio_text (before ' ('), not from the response.
+    """
+    wb = (wiki_bio_text or "").strip()
+    first_line_wiki = wb.split("\n")[0].strip() if wb else ""
+
+    if " (" in first_line_wiki:
+        cand = first_line_wiki.split(" (")[0].strip()
+        words = cand.split()
+        if 1 <= len(words) <= 12:
+            return cand.rstrip(",.")
+
+    if " (" in wb:
+        cand = wb.split(" (")[0].strip()
+        words = cand.split()
+        if 1 <= len(words) <= 12:
+            return cand.rstrip(",.")
+
+    if first_line_wiki:
+        first_clause = first_line_wiki.split(",")[0].strip()
+        fc_words = first_clause.split()
+        if 1 <= len(fc_words) <= 8:
+            return " ".join(fc_words).rstrip(",.")
+        words = first_line_wiki.split()
+        if words:
+            return " ".join(words[:min(len(words), 6)]).rstrip(",.")
+
+    return "this person"
+
+
+def verbalize_qa(question: str, answer: str) -> str:
+    """Build a deterministic declarative response combining question context and answer.
+
+    Template: '{question without ?}: {answer}.'
+    """
+    if not answer:
+        return ""
+    if not question:
+        a_clean = answer.strip().rstrip(".")
+        return f"{a_clean}."
+    q_clean = question.strip().rstrip("?")
+    a_clean = answer.strip().rstrip(".")
+    return f"{q_clean}: {a_clean}."
+
+
+verbalize_qa_response = verbalize_qa
 
 
 def load_halueval_qa(
@@ -304,20 +368,13 @@ def load_wikibio_gpt3(
             else:
                 claim_labels.append(1)
 
-        # Compute exact sentence spans in the joined gpt3_text without re-splitting
-        sentence_spans: List[Tuple[int, int]] = []
-        current_pos = 0
-        for s in sentences:
-            start = gpt3_text.find(s, current_pos)
-            if start == -1:
-                start = current_pos
-            end = start + len(s)
-            sentence_spans.append((start, end))
-            current_pos = end
+        sentence_spans = find_sentence_char_spans(gpt3_text, sentences)
 
-        assert len(claim_labels) == len(sentence_spans), (
-            f"Sentence span count mismatch: {len(sentence_spans)} spans vs {len(claim_labels)} labels"
-        )
+        if not (len(sentences) == len(raw_annotations) == len(sentence_spans)):
+            raise ValueError(
+                f"Length mismatch in WikiBio example {gid}: sentences={len(sentences)}, "
+                f"annotations={len(raw_annotations)}, spans={len(sentence_spans)}"
+            )
 
         # Response-level label: 1 if any sentence is inaccurate, else 0
         response_label = 1 if any(lbl == 1 for lbl in claim_labels) else 0
@@ -329,8 +386,7 @@ def load_wikibio_gpt3(
         else:
             samples = []
 
-        first_line = wiki_bio_text.split("\n")[0] if wiki_bio_text else "this person"
-        subject = first_line[:80].strip()
+        subject = extract_wikibio_subject(wiki_bio_text=wiki_bio_text)
         question = f"Provide a biographical overview of {subject}."
         gid = f"wikibio_{idx}"
 

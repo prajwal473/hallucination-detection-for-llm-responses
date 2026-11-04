@@ -72,7 +72,7 @@ class LogisticCalibratorAggregator(BaseAggregator):
         return self
 
     def predict_proba(self, X: Union[List[Dict[str, DetectorResult]], np.ndarray]) -> np.ndarray:
-        """Predict probability of hallucination (class 1)."""
+        """Predict class probabilities: array of shape (n_samples, 2) where column 1 is P(hallucinated)."""
         if not self.is_fitted:
             raise ValueError("LogisticCalibrator must be fitted before predict_proba can be called.")
 
@@ -81,7 +81,7 @@ class LogisticCalibratorAggregator(BaseAggregator):
         else:
             X_mat = np.asarray(X)
 
-        return self.model.predict_proba(X_mat)[:, 1]
+        return self.model.predict_proba(X_mat)
 
     def aggregate(
         self,
@@ -92,7 +92,7 @@ class LogisticCalibratorAggregator(BaseAggregator):
             raise ValueError("Cannot aggregate using unfitted LogisticCalibrator.")
 
         feats = self._extract_features(claim_results).reshape(1, -1)
-        score = float(self.model.predict_proba(feats)[0, 1])
+        score = float(self.predict_proba(feats)[0, 1])
 
         if score <= self.decision_thresholds.supported_cutoff:
             verdict = ClaimVerdict.SUPPORTED

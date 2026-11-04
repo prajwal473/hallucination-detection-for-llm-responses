@@ -1,0 +1,11 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.14.5, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\Prajwal\.gemini\antigravity\scratch\hallucination-detection-llm
+configfile: pytest.ini
+plugins: anyio-4.16.0
+collecting ... collected 33 items / 32 deselected / 1 selected
+
+tests/test_evaluation.py::test_resume_same_command_makes_zero_new_llm_calls_and_changing_seed_or_max_examples_refuses PASSED [100%]
+
+====================== 1 passed, 32 deselected in 13.41s ======================
