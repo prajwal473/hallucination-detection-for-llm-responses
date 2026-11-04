@@ -116,6 +116,11 @@ def generate_error_analysis(
                 false_negatives.append((margin, r))
 
     # Sort descending by margin
+    if threshold is None or not isinstance(threshold, (int, float)):
+        threshold = 0.5
+    else:
+        threshold = float(threshold)
+
     false_positives.sort(key=lambda x: x[0], reverse=True)
     false_negatives.sort(key=lambda x: x[0], reverse=True)
 

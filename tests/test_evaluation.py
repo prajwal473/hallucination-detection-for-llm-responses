@@ -1210,5 +1210,122 @@ def test_evaluate_gemini_missing_api_key_or_model_exits_code_2(monkeypatch, caps
     assert "GEMINI_MODEL" in captured.err or "GEMINI_API_KEY" in captured.err
 
 
+def test_incomplete_example_marked_and_rerun_on_resume(tmp_path):
+    """Verify that failed work (extraction fallback or detector error) is marked 'incomplete',
+    excluded from metrics, reported in results.md, and re-run on resume."""
+    from src.pipeline import HallucinationDetector
+
+    # Step 1: First run where detector errors on example 0
+    original_run = HallucinationDetector.run
+    call_idx = 0
+
+    def patched_run(self, *args, **kwargs):
+        nonlocal call_idx
+        report = original_run(self, *args, **kwargs)
+        if call_idx == 0:
+            # Simulate a detector returning error=True on the first example
+            for cv in report.claims:
+                for d_name, d_res in list(cv.detector_results.items()):
+                    cv.detector_results[d_name] = DetectorResult(
+                        detector_name=d_name,
+                        verdict=ClaimVerdict.UNVERIFIABLE,
+                        confidence=0.0,
+                        error=True,
+                    )
+                    break
+        call_idx += 1
+        return report
+
+    eval_out = tmp_path / "eval_incomplete"
+    from unittest.mock import patch
+    with patch.object(HallucinationDetector, "run", patched_run):
+        runner1 = EvaluationRunner(
+            dataset="halueval_qa",
+            max_examples=4,
+            seed=42,
+            provider="mock",
+            out_dir=str(eval_out),
+            resume=False,
+            use_fixtures=True,
+        )
+        res1 = runner1.execute()
+
+    # Verify first example was written with status: "incomplete"
+    with open(runner1.outputs_path, "r", encoding="utf-8") as f:
+        records1 = [json.loads(line) for line in f if line.strip()]
+
+    assert records1[0]["status"] == "incomplete"
+    assert all(r["status"] == "complete" for r in records1[1:])
+    assert res1["incomplete_examples_count"] == 1
+
+    # Verify results.md reports incomplete examples count
+    md_text = runner1.results_md_path.read_text(encoding="utf-8")
+    assert "- **Incomplete Examples (Excluded)**: 1" in md_text
+
+    # Step 2: Resume run without errors. The incomplete record must NOT be treated as cached success; it must re-run!
+    call_idx_resumed = 0
+
+    def resumed_run(self, *args, **kwargs):
+        nonlocal call_idx_resumed
+        call_idx_resumed += 1
+        return original_run(self, *args, **kwargs)
+
+    with patch.object(HallucinationDetector, "run", resumed_run):
+        runner2 = EvaluationRunner(
+            dataset="halueval_qa",
+            max_examples=4,
+            seed=42,
+            provider="mock",
+            out_dir=str(eval_out),
+            resume=True,
+            use_fixtures=True,
+        )
+        res2 = runner2.execute()
+
+    # Exactly 1 example was re-run (the incomplete one), while the 3 complete ones were cached!
+    assert call_idx_resumed == 1
+    assert res2["incomplete_examples_count"] == 0
+
+    md_text_resumed = runner2.results_md_path.read_text(encoding="utf-8")
+    assert "- **Incomplete Examples (Excluded)**: 0" in md_text_resumed
+
+
+def test_no_self_consistency_and_no_judge_flags_and_na_dev_auroc(tmp_path, capsys):
+    """Verify --no-self-consistency and --no-judge disable detectors and dev AUROC shows 'n/a'."""
+    from evaluation.evaluate import build_parser
+
+    # 1. Test CLI flags parse correctly
+    parser = build_parser()
+    args = parser.parse_args(["--no-self-consistency", "--no-judge"])
+    assert args.no_self_consistency is True
+    assert args.no_judge is True
+
+    # 2. Test format_metric with negative value yields "n/a"
+    assert format_metric(-1.0, (0.0, 1.0)) == "n/a"
+    assert format_metric(None) == "n/a"
+
+    # 3. Test EvaluationRunner with flags disabled
+    eval_out = tmp_path / "eval_no_flags"
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(eval_out),
+        resume=False,
+        use_fixtures=True,
+        no_self_consistency=True,
+        no_judge=True,
+    )
+    assert runner.config.detectors.self_consistency.enabled is False
+    assert runner.config.detectors.llm_judge.enabled is False
+
+    runner.execute()
+    captured = capsys.readouterr()
+    # Check that for disabled detectors (e.g. self_consistency or llm_judge), CHOSEN prints (Dev AUROC: n/a)
+    assert "Dev AUROC: n/a" in captured.out
+
+
+
 
 

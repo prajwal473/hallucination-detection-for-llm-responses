@@ -328,6 +328,8 @@ class EvaluationRunner:
         embedder: Optional[Any] = None,
         nli_predict_fn: Optional[Any] = None,
         max_llm_calls: Optional[int] = None,
+        no_self_consistency: bool = False,
+        no_judge: bool = False,
     ) -> None:
         self.dataset = dataset
         self.max_examples = max_examples
@@ -339,12 +341,20 @@ class EvaluationRunner:
         self.use_fixtures = use_fixtures
         self.dry_run = dry_run
         self.max_llm_calls = max_llm_calls
+        self.no_self_consistency = no_self_consistency
+        self.no_judge = no_judge
         self.is_partial: bool = False
 
         # Load pipeline configuration
         self.config = load_config(config_path)
         self.config.default_llm_provider = provider
         self.config.retrieval.backend = "numpy"
+        if no_self_consistency:
+            self.config.detectors.self_consistency.enabled = False
+        if no_judge:
+            self.config.detectors.llm_judge.enabled = False
+        if getattr(self.config.llm, "max_requests_per_minute", None) and self.config.llm.max_requests_per_minute > 0:
+            self.config.pipeline.max_workers = 1
 
         # Resolve model name with strict precedence: CLI flag > ENV VAR > config/default
         self.model_name = resolve_model_name(provider=provider, model_arg=model, config=self.config)
@@ -498,6 +508,9 @@ class EvaluationRunner:
                     f"Run with --no-resume to recompute from scratch or specify a different --out-dir."
                 )
 
+            if record.get("status") == "incomplete":
+                # Incomplete examples must not be treated as cached successes; re-run them!
+                continue
             cached[record["id"]] = record
 
         return cached
@@ -571,6 +584,19 @@ class EvaluationRunner:
                     ensemble_agg="mean",
                 )
 
+                is_incomplete = False
+                if report is None or error_msg is not None:
+                    is_incomplete = True
+                else:
+                    meta = report.metadata or {}
+                    if meta.get("extraction_fallback") or meta.get("any_detector_error"):
+                        is_incomplete = True
+                    for cv in report.claims:
+                        for det_res in cv.detector_results.values():
+                            if getattr(det_res, "error", False):
+                                is_incomplete = True
+                                break
+
                 record = {
                     "id": example.id,
                     "group_id": example.group_id or example.id,
@@ -584,6 +610,7 @@ class EvaluationRunner:
                     "elapsed_sec": elapsed,
                     "llm_calls": calls_used,
                     "error": error_msg,
+                    "status": "incomplete" if is_incomplete else "complete",
                     "fingerprint": self.fingerprint,
                     "detector_scores": initial_scores,
                     "claim_risks": claim_risks,
@@ -613,7 +640,7 @@ class EvaluationRunner:
                 scores: List[float] = []
                 labels: List[int] = []
                 for r in dev_records:
-                    if r.get("error") is not None:
+                    if r.get("error") is not None or r.get("status") == "incomplete":
                         continue
                     rec_scores, _ = score_record(r, detector_aggs={det: method}, ensemble_agg="mean")
                     s = rec_scores.get(det)
@@ -628,7 +655,8 @@ class EvaluationRunner:
                         best_method = method
 
             chosen[det] = best_method
-            print(f"[Detector Aggregation Selection] {det}: CHOSEN '{best_method}' (Dev AUROC: {best_auroc:.3f})")
+            dev_auroc_display = f"{best_auroc:.3f}" if best_auroc >= 0.0 else "n/a"
+            print(f"[Detector Aggregation Selection] {det}: CHOSEN '{best_method}' (Dev AUROC: {dev_auroc_display})")
 
         return chosen
 
@@ -646,7 +674,7 @@ class EvaluationRunner:
             scores: List[float] = []
             labels: List[int] = []
             for r in dev_records:
-                if r.get("error") is not None:
+                if r.get("error") is not None or r.get("status") == "incomplete":
                     continue
                 rec_scores, _ = score_record(r, detector_aggs=chosen_detector_aggs, ensemble_agg=agg)
                 s = rec_scores.get("weighted_ensemble")
@@ -660,7 +688,8 @@ class EvaluationRunner:
                     best_auroc = auroc
                     best_agg = agg
 
-        print(f"[Ensemble Aggregation Selection] weighted_ensemble: CHOSEN '{best_agg}' (Dev AUROC: {best_auroc:.3f})")
+        ens_auroc_display = f"{best_auroc:.3f}" if best_auroc >= 0.0 else "n/a"
+        print(f"[Ensemble Aggregation Selection] weighted_ensemble: CHOSEN '{best_agg}' (Dev AUROC: {ens_auroc_display})")
         return best_agg
 
     def train_and_select_calibrator(
@@ -674,7 +703,7 @@ class EvaluationRunner:
             decision_thresholds=self.config.aggregation.decision_thresholds
         )
 
-        valid_dev = [r for r in dev_records if r.get("error") is None]
+        valid_dev = [r for r in dev_records if r.get("error") is None and r.get("status") != "incomplete"]
         X_list = []
         y_list = []
         groups = []
@@ -767,7 +796,8 @@ class EvaluationRunner:
 
         method_names = ["nli", "llm_judge", "self_consistency", "weighted_ensemble", "logistic_calibrator"]
 
-        valid_test = [r for r in test_records if r.get("error") is None]
+        incomplete_count = sum(1 for r in records if r.get("error") is not None or r.get("status") == "incomplete")
+        valid_test = [r for r in test_records if r.get("error") is None and r.get("status") != "incomplete"]
         total_failures = len(test_records) - len(valid_test)
 
         has_tokens = bool(self.counting_llm and self.counting_llm.has_tracked_tokens)
@@ -799,6 +829,7 @@ class EvaluationRunner:
             "test_count": len(test_records),
             "valid_test_count": len(valid_test),
             "failed_test_count": total_failures,
+            "incomplete_examples_count": incomplete_count,
             "is_partial": self.is_partial,
             "max_llm_calls": self.max_llm_calls,
             "total_llm_calls_used": self.counting_llm.total_calls if self.counting_llm else 0,
@@ -816,8 +847,16 @@ class EvaluationRunner:
 
         # 1. Individual Method Evaluation on Valid Test Split
         for method in method_names:
-            dev_scores = [r["detector_scores"].get(method) for r in dev_records if r.get("error") is None and r["detector_scores"].get(method) is not None]
-            dev_labels = [r["label"] for r in dev_records if r.get("error") is None and r["detector_scores"].get(method) is not None]
+            dev_scores = [
+                r["detector_scores"].get(method)
+                for r in dev_records
+                if r.get("error") is None and r.get("status") != "incomplete" and r["detector_scores"].get(method) is not None
+            ]
+            dev_labels = [
+                r["label"]
+                for r in dev_records
+                if r.get("error") is None and r.get("status") != "incomplete" and r["detector_scores"].get(method) is not None
+            ]
 
             optimal_thresh = find_optimal_threshold(dev_labels, dev_scores, metric="f1")
 
@@ -835,12 +874,23 @@ class EvaluationRunner:
 
             abstention_rate = abstentions / len(valid_test) if valid_test else 0.0
 
-            if test_scores and len(np.unique(test_labels)) > 0:
+            if test_scores and len(np.unique(test_labels)) > 1:
                 metrics = compute_binary_metrics(test_labels, test_scores, threshold=optimal_thresh)
                 ci = compute_bootstrap_ci(test_labels, test_scores, threshold=optimal_thresh, seed=self.seed)
+            elif test_scores and len(np.unique(test_labels)) == 1:
+                metrics = compute_binary_metrics(test_labels, test_scores, threshold=optimal_thresh)
+                ci = {"f1_ci": (metrics["f1"], metrics["f1"]), "auroc_ci": (0.5, 0.5)}
             else:
-                metrics = compute_binary_metrics([], [])
-                ci = {"f1_ci": (0.0, 0.0), "auroc_ci": (0.5, 0.5)}
+                # No predictions / all abstained / detector disabled -> show n/a
+                metrics = {
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "f1": 0.0,
+                    "accuracy": 0.0,
+                    "auroc": -1.0,
+                    "auprc": 0.0,
+                }
+                ci = {"f1_ci": (0.0, 0.0), "auroc_ci": (-1.0, -1.0)}
 
             results["methods"][method] = {
                 "threshold": optimal_thresh,
@@ -1036,6 +1086,7 @@ class EvaluationRunner:
             f"- **Chosen Method**: `{results['chosen_aggregation']}`",
             f"- **Samples**: {results['total_examples']} total ({results['dev_count']} dev / {results['test_count']} test)",
             f"- **Valid Test Evaluated**: {results.get('valid_test_count', 0)} (Failed: {results.get('failed_test_count', 0)})",
+            f"- **Incomplete Examples (Excluded)**: {results.get('incomplete_examples_count', 0)}",
             f"- **LLM Calls Used**: {results.get('total_llm_calls_used', 0)}",
             f"- **Token Usage**: {token_str} | Estimated Cost: {cost_str}",
         ]
@@ -1398,6 +1449,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Hard budget for LLM API calls. Halts evaluation early when reached.",
     )
+    parser.add_argument(
+        "--no-self-consistency",
+        action="store_true",
+        help="Disable self-consistency detector during evaluation.",
+    )
+    parser.add_argument(
+        "--no-judge",
+        action="store_true",
+        help="Disable LLM judge detector during evaluation.",
+    )
     return parser
 
 
@@ -1419,6 +1480,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             use_fixtures=args.use_fixtures,
             dry_run=args.dry_run,
             max_llm_calls=args.max_llm_calls,
+            no_self_consistency=args.no_self_consistency,
+            no_judge=args.no_judge,
         )
         runner.execute()
     except ProviderError as pe:

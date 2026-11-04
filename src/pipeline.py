@@ -256,6 +256,8 @@ class HallucinationDetector:
             )
 
         max_workers = max(1, self.config.pipeline.max_workers)
+        if getattr(self.config.llm, "max_requests_per_minute", None) and self.config.llm.max_requests_per_minute > 0:
+            max_workers = 1
         claim_verifications: List[ClaimVerification] = []
 
         if len(claims) == 1 or max_workers == 1:
@@ -308,12 +310,19 @@ class HallucinationDetector:
                 if abstained_count == len(claims) and len(claims) > 0:
                     warnings.append(f"Detector '{det_name}' abstained on all claims.")
 
+        any_det_err = any(err_count > 0 for err_count in error_counts.values())
+        extraction_fb = getattr(self.extractor, "last_extraction_fallback", False)
+        extraction_err = getattr(self.extractor, "last_extraction_fallback_error", None)
+
         metadata = {
             "detectors_used": list(self.detectors.keys()),
             "retrieval_mode": retrieval_mode,
             "error_counts": error_counts,
             "claim_count": len(claim_verifications),
             "elapsed_times": elapsed,
+            "extraction_fallback": extraction_fb,
+            "extraction_fallback_error": extraction_err,
+            "any_detector_error": any_det_err,
             "alternative_scores": {
                 "mean": mean_score,
                 "max": max_score,

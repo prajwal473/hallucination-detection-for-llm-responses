@@ -77,9 +77,13 @@ class LLMClaimExtractor(BaseClaimExtractor):
         self.fallback_to_rule = fallback_to_rule
         self.temperature = temperature
         self._rule_fallback = RuleClaimExtractor(max_claims=max_claims)
+        self.last_extraction_fallback: bool = False
+        self.last_extraction_fallback_error: Optional[str] = None
 
     def extract(self, question: str, response: str) -> List[Claim]:
         """Extract atomic claims from response text via LLM with rule fallback."""
+        self.last_extraction_fallback = False
+        self.last_extraction_fallback_error = None
         if not response or not response.strip():
             return []
 
@@ -128,6 +132,8 @@ class LLMClaimExtractor(BaseClaimExtractor):
                 )
                 if self.fallback_to_rule:
                     logger.info("Falling back to RuleClaimExtractor.")
+                    self.last_extraction_fallback = True
+                    self.last_extraction_fallback_error = str(retry_err)
                     return self._rule_fallback.extract(question, response)
                 return []
 

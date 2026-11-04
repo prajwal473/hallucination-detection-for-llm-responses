@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import logging
 import random
+import re
 import socket
 import threading
 import time
@@ -84,6 +85,49 @@ def extract_error_text(exc: BaseException) -> str:
     return " ".join(parts).lower()
 
 
+def extract_retry_delay(exc: BaseException) -> Optional[float]:
+    """Extract retry delay seconds from exception attributes, response headers, or message text."""
+    # 1. Attributes
+    for attr in ("retry_delay", "retryDelay"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, (int, float)) and val > 0:
+            return float(val)
+        if isinstance(val, str):
+            m = re.search(r"(\d+(?:\.\d+)?)", val)
+            if m:
+                return float(m.group(1))
+
+    # 2. Response headers if present
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        headers = getattr(resp, "headers", None)
+        if headers and hasattr(headers, "get"):
+            ra = headers.get("retry-after") or headers.get("Retry-After")
+            if ra:
+                try:
+                    return float(ra)
+                except ValueError:
+                    pass
+
+    # 3. Message text patterns (e.g. 'retry after 43.5s', 'retryDelay: 20s')
+    err_text = extract_error_text(exc)
+    patterns = [
+        r"retry\s*after\s*(\d+(?:\.\d+)?)\s*s?",
+        r"retrydelay['\":\s]+(\d+(?:\.\d+)?)",
+        r"please\s*retry\s*after\s*(\d+(?:\.\d+)?)",
+        r"wait\s*(\d+(?:\.\d+)?)\s*s\b",
+    ]
+    for pat in patterns:
+        m = re.search(pat, err_text)
+        if m:
+            try:
+                return float(m.group(1))
+            except ValueError:
+                pass
+
+    return None
+
+
 def classify_permanent_error(
     exc: BaseException,
     provider_name: str = "OpenAI",
@@ -92,8 +136,15 @@ def classify_permanent_error(
 
     Permanent errors:
       - HTTP 401 / 403 (Authentication/Authorization)
-      - HTTP 429 with 'insufficient_quota' or 'no credits' or daily quota exceeded
       - HTTP 400 (Bad request / INVALID_ARGUMENT)
+      - Per-day quota exhaustion (PerDay / requests_per_day / daily quota)
+      - General quota exhaustion for OpenAI/Anthropic (insufficient_quota / no credits)
+
+    Transient errors (NEVER permanent):
+      - PerMinute / requests_per_minute rate limits
+      - Any error with retryDelay / retry-after
+      - 5xx / 503 / UNAVAILABLE
+      - Timeouts and connection errors
 
     Returns:
       Error message string if permanent, or None if transient/retryable.
@@ -125,6 +176,19 @@ def classify_permanent_error(
         provider_label = "OpenAI"
         billing_url = "https://platform.openai.com/account/billing"
 
+    # Per-minute rate limits and retryDelay indicators are ALWAYS transient
+    per_minute_indicators = (
+        "perminute",
+        "per minute",
+        "requests_per_minute",
+        "requests per minute",
+        "retrydelay",
+        "retry-after",
+        "retry after",
+    )
+    if any(ind in err_text for ind in per_minute_indicators):
+        return None
+
     # 1. Daily quota exhaustion (Gemini & multi-tier): per day, requests_per_day, daily quota
     daily_quota_keywords = (
         "per day",
@@ -135,9 +199,14 @@ def classify_permanent_error(
         "requests per day",
     )
     if any(kw in err_text for kw in daily_quota_keywords):
+        if is_gemini:
+            return (
+                "Gemini daily request quota exhausted (PerDay limit reached on Google AI Studio). "
+                "Quota resets tomorrow or upgrade to paid tier at https://aistudio.google.com/"
+            )
         return f"{provider_label} daily quota exhausted: check quotas or upgrade at {billing_url}"
 
-    # General quota exhaustion: 429 with quota message or explicit keywords
+    # General quota exhaustion (OpenAI / Anthropic): 429 with quota message or explicit keywords
     quota_keywords = (
         "insufficient_quota",
         "no credits",
@@ -146,6 +215,11 @@ def classify_permanent_error(
         "exceeded your current quota",
     )
     if any(kw in err_text for kw in quota_keywords):
+        if is_gemini:
+            return (
+                "Gemini daily request quota exhausted (PerDay limit reached on Google AI Studio). "
+                "Quota resets tomorrow or upgrade to paid tier at https://aistudio.google.com/"
+            )
         return f"{provider_label} quota exhausted: add credits at {billing_url}"
 
     # 2. Authentication / Authorization: 401 or 403 or PERMISSION_DENIED / API_KEY_INVALID
@@ -215,7 +289,11 @@ def is_transient_error(exc: BaseException) -> bool:
         or "rate limit" in err_text
         or "429" in err_text
         or "per minute" in err_text
+        or "perminute" in err_text
         or "requests_per_minute" in err_text
+        or "requests per minute" in err_text
+        or "retrydelay" in err_text
+        or "retry after" in err_text
     ):
         return True
 
@@ -261,9 +339,11 @@ def with_retry(
 ) -> Callable[[F], F]:
     """Decorator to retry a function call with exponential backoff and jitter.
 
-    Permanent errors (401/403, 429 with quota, 400) immediately raise ProviderError
-    without retrying. Transient errors (rate limits without quota, timeouts,
-    connection errors, 5xx) are retried up to max_retries attempts.
+    Permanent errors (401/403, 400, daily quota) immediately raise ProviderError
+    without retrying. Transient errors (per-minute rate limits, 5xx, timeouts,
+    connection errors) are retried with backoff. For 503 / service unavailable,
+    up to 5 attempts are made with initial delay of 2s doubling up to 30s. If an
+    explicit retryDelay is parsed from the error, it is respected.
 
     Args:
         max_retries: Maximum number of attempts before raising the exception.
@@ -311,8 +391,21 @@ def with_retry(
                     if not isinstance(e, retryable_exceptions):
                         raise
 
+                    status_code = extract_status_code(e)
+                    err_text = extract_error_text(e)
+                    is_503 = (
+                        status_code == 503
+                        or "503" in err_text
+                        or "unavailable" in err_text
+                        or "overloaded" in err_text
+                    )
+
+                    # For 503 errors, allow up to 5 attempts with 2s -> 30s backoff
+                    effective_max_attempts = max(max_retries, 5) if is_503 else max_retries
+                    effective_max_delay = max(max_delay, 30.0)
+
                     attempt += 1
-                    if attempt >= max_retries:
+                    if attempt >= effective_max_attempts:
                         logger.error(
                             "Function %s failed after %d attempts. Error: %s",
                             func.__name__,
@@ -321,15 +414,22 @@ def with_retry(
                         )
                         raise
 
-                    sleep_time = min(delay, max_delay)
-                    if jitter:
-                        sleep_time = sleep_time * (0.5 + random.random())
+                    # Check for explicit retryDelay in error message/headers
+                    parsed_delay = extract_retry_delay(e)
+                    if parsed_delay is not None:
+                        sleep_time = parsed_delay + (random.uniform(0.5, 1.5) if jitter else 0.0)
+                    else:
+                        if is_503 and attempt == 1 and delay < 2.0:
+                            delay = 2.0
+                        sleep_time = min(delay, effective_max_delay)
+                        if jitter:
+                            sleep_time = sleep_time * (0.5 + random.random())
 
                     logger.warning(
                         "Call to %s failed (attempt %d/%d): %s. Retrying in %.2f seconds...",
                         func.__name__,
                         attempt,
-                        max_retries,
+                        effective_max_attempts,
                         e,
                         sleep_time,
                     )

@@ -365,8 +365,10 @@ def compute_bootstrap_ci(
     }
 
 
-def format_metric(val: float, ci: Optional[Tuple[float, float]] = None) -> str:
+def format_metric(val: Optional[float], ci: Optional[Tuple[float, float]] = None) -> str:
     """Format metric value with optional bootstrap confidence interval."""
+    if val is None or val < 0.0:
+        return "n/a"
     if ci is None:
         return f"{val:.3f}"
     return f"{val:.3f} [{ci[0]:.3f}, {ci[1]:.3f}]"

@@ -624,12 +624,12 @@ def test_gemini_permanent_errors_one_attempt(monkeypatch):
     with pytest.raises(ProviderError) as exc_quota:
         prov_quota.generate("test")
     assert calls_quota == 1
-    assert "Gemini daily quota exhausted" in str(exc_quota.value)
+    assert "Gemini daily request quota exhausted" in str(exc_quota.value)
     assert "https://aistudio.google.com/" in str(exc_quota.value)
 
 
 def test_gemini_transient_errors_three_attempts(monkeypatch):
-    """Verify per-minute rate limits (429/RESOURCE_EXHAUSTED), 5xx, and timeouts retry with backoff for 3 attempts."""
+    """Verify per-minute rate limits (429/RESOURCE_EXHAUSTED), 5xx, and timeouts retry with backoff for 3 attempts (5 for 503)."""
     from src.llm.gemini_provider import GeminiProvider
 
     monkeypatch.setattr("time.sleep", lambda s: None)
@@ -651,7 +651,7 @@ def test_gemini_transient_errors_three_attempts(monkeypatch):
         prov_rpm.generate("test")
     assert calls_rpm == 3
 
-    # 2. 503 Service Unavailable / Overloaded
+    # 2. 503 Service Unavailable / Overloaded gets 5 attempts
     calls_503 = 0
     class Client503:
         class models:
@@ -666,7 +666,7 @@ def test_gemini_transient_errors_three_attempts(monkeypatch):
     prov_503 = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=Client503())
     with pytest.raises(Exception):
         prov_503.generate("test")
-    assert calls_503 == 3
+    assert calls_503 == 5
 
     # 3. Timeout / DEADLINE_EXCEEDED
     calls_timeout = 0
@@ -744,5 +744,107 @@ def test_gemini_resolve_model_name(monkeypatch):
     with pytest.raises(ValueError) as exc:
         resolve_model_name("gemini", config=cfg)
     assert "GEMINI_MODEL" in str(exc.value)
+
+
+def test_gemini_retry_delay_parsed_and_slept(monkeypatch):
+    """Verify that 429/RESOURCE_EXHAUSTED with retryDelay parses the delay, sleeps delay+jitter, and retries."""
+    from src.llm.gemini_provider import GeminiProvider
+
+    sleep_durations: List[float] = []
+
+    def mock_sleep(d: float):
+        sleep_durations.append(d)
+
+    monkeypatch.setattr("time.sleep", mock_sleep)
+
+    call_count = 0
+    class ClientRetryDelay:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    err = Exception("RESOURCE_EXHAUSTED: Rate limit exceeded. Please retry after 15.0s. [retryDelay: 15s]")
+                    err.status_code = 429
+                    raise err
+                resp = type("Resp", (), {"text": "Success after retry", "usage_metadata": None})()
+                return resp
+
+    prov = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=ClientRetryDelay())
+    res = prov.generate("Hello")
+    assert res == "Success after retry"
+    assert call_count == 2
+    assert len(sleep_durations) == 1
+    # Slept at least 15.0s (15.0 + jitter in [0.5, 1.5])
+    assert 15.0 <= sleep_durations[0] <= 17.0
+
+
+def test_gemini_usage_metadata_dict():
+    """Verify GeminiProvider handles usage_metadata returned as a dict."""
+    from src.llm.gemini_provider import GeminiProvider
+
+    class FakeDictResponse:
+        text = "Dict usage answer"
+        usage_metadata = {
+            "prompt_token_count": 88,
+            "candidates_token_count": 22,
+        }
+
+    class FakeDictClient:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                return FakeDictResponse()
+
+    prov = GeminiProvider(api_key="fake-key", model="gemini-2.5-flash", client=FakeDictClient())
+    out = prov.generate("Test prompt")
+    assert out == "Dict usage answer"
+    assert prov.last_token_usage == {"prompt_tokens": 88, "completion_tokens": 22}
+
+
+def test_gemini_throttler_in_generate_samples_and_threads(monkeypatch):
+    """Verify throttle applies to each call in generate_samples and across threads."""
+    import concurrent.futures
+    from src.llm.gemini_provider import GeminiProvider
+    from src.utils.rate_limiter import RequestThrottler
+
+    acquire_calls = 0
+    real_acquire = RequestThrottler.acquire
+
+    def counting_acquire(self):
+        nonlocal acquire_calls
+        acquire_calls += 1
+        return real_acquire(self)
+
+    monkeypatch.setattr(RequestThrottler, "acquire", counting_acquire)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    class DummyClient:
+        class models:
+            @staticmethod
+            def generate_content(*args, **kwargs):
+                return type("Resp", (), {"text": "ok", "usage_metadata": None})()
+
+    prov = GeminiProvider(
+        api_key="fake-key",
+        model="gemini-2.5-flash",
+        client=DummyClient(),
+        max_requests_per_minute=60,
+    )
+
+    # 1. generate_samples with n=3 must invoke throttler.acquire 3 times
+    acquire_calls = 0
+    prov.generate_samples("prompt", n=3)
+    assert acquire_calls == 3
+
+    # 2. Concurrent calls from multiple threads each acquire throttle
+    acquire_calls = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+        futures = [executor.submit(prov.generate, f"prompt_{i}") for i in range(4)]
+        concurrent.futures.wait(futures)
+
+    assert acquire_calls == 4
+
 
 
