@@ -163,11 +163,11 @@ def extract_wikibio_subject(wiki_bio_text: str = "", first_sentence: str = "") -
     if first_line_wiki:
         first_clause = first_line_wiki.split(",")[0].strip()
         fc_words = first_clause.split()
-        if 1 <= len(fc_words) <= 8:
+        if 1 <= len(fc_words) <= 4:
             return " ".join(fc_words).rstrip(",.")
         words = first_line_wiki.split()
         if words:
-            return " ".join(words[:min(len(words), 6)]).rstrip(",.")
+            return " ".join(words[:min(len(words), 4)]).rstrip(",.")
 
     return "this person"
 

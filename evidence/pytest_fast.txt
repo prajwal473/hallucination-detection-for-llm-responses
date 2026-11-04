@@ -1,14 +1,20 @@
-﻿........................................................................ [ 54%]
-............................s..............................              [100%]
+........................................................................ [ 52%]
+..................................s....................s.........        [100%]
 ============================ slowest 10 durations =============================
-16.35s call     tests/test_llm.py::test_anthropic_default_model_claude_haiku_5_5
-15.77s call     tests/test_nli_detector.py::test_nli_truncation_parameters_with_fake_tokenizer
-5.89s call     tests/test_evaluation.py::test_resume_same_command_makes_zero_new_llm_calls_and_changing_seed_or_max_examples_refuses
-3.50s call     tests/test_llm.py::test_openai_and_anthropic_token_usage_from_fake_responses
-3.28s call     tests/test_evaluation.py::test_loaders_fail_loudly_without_fixtures
-3.19s call     tests/test_evaluation.py::test_resume_skips_finished_examples_and_survives_failure
-3.00s call     tests/test_evaluation.py::test_pricing_table_and_unknown_cost
-2.95s call     tests/test_evaluation.py::test_class_balance_warning_and_storing
-2.32s call     tests/test_evaluation.py::test_processing_order_interleaves_dev_and_test_and_budget_stop
-1.34s call     tests/test_retrieval.py::test_web_retriever_failure_is_not_cached
-130 passed, 1 skipped in 73.48s (0:01:13)
+3.07s call     tests/test_evaluation.py::test_resume_same_command_makes_zero_new_llm_calls_and_changing_seed_or_max_examples_refuses
+1.69s call     tests/test_evaluation.py::test_processing_order_interleaves_dev_and_test_and_budget_stop
+1.55s call     tests/test_evaluation.py::test_preexisting_evaluation_results_survives_pytest_run
+1.54s call     tests/test_evaluation.py::test_class_balance_warning_and_storing
+1.53s call     tests/test_evaluation.py::test_pricing_table_and_unknown_cost
+1.50s call     tests/test_evaluation.py::test_loaders_fail_loudly_without_fixtures
+1.38s call     tests/test_evaluation.py::test_resume_skips_finished_examples_and_survives_failure
+0.41s call     tests/test_evaluation.py::test_sentence_level_abstained_claims_excluded
+0.23s call     tests/test_aggregation.py::test_logistic_calibrator_fit_save_load_round_trip
+0.18s call     tests/test_llm.py::test_openai_import_is_lazy
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_nli_detector.py:155: need -m slow option to run
+SKIPPED [1] tests\test_retrieval.py:178: FAISS is not importable at all: Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import faiss
+ModuleNotFoundError: No module named 'faiss'
+135 passed, 2 skipped in 17.23s

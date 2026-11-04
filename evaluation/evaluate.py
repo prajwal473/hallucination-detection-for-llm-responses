@@ -40,7 +40,7 @@ from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli
 from src.aggregation.logistic_calibrator import LogisticCalibratorAggregator
 from src.config import load_config
 from src.detectors.factory import build_detectors
-from src.llm.base import BaseLLMProvider
+from src.llm.base import BaseLLMProvider, ProviderError
 from src.llm.factory import get_llm_provider
 from src.models import ClaimVerdict, DetectorResult, HallucinationReport
 from src.pipeline import HallucinationDetector
@@ -533,6 +533,8 @@ class EvaluationRunner:
                     logger.warning("Call budget exhausted mid-example. Discarding in-progress record.")
                     self.is_partial = True
                     break
+                except ProviderError:
+                    raise
                 except Exception as e:
                     error_msg = str(e)
                     logger.error("Error evaluating example '%s': %s", example.id, e)
@@ -1403,6 +1405,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             max_llm_calls=args.max_llm_calls,
         )
         runner.execute()
+    except ProviderError as pe:
+        logger.error("Provider error: %s", pe)
+        print(f"Error: {pe}", file=sys.stderr)
+        return 2
     except (ValueError, RuntimeError) as e:
         logger.error("Configuration / Evaluation error: %s", e)
         print(f"Error: {e}", file=sys.stderr)

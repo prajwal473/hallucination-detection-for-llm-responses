@@ -254,3 +254,224 @@ def test_concurrent_token_usage_accounting_with_4_threads():
     assert counting_provider.total_completion_tokens == expected_completion_sum
     assert counting_provider.total_prompt_tokens == 500
     assert counting_provider.total_completion_tokens == 1000
+
+
+def test_openai_import_is_lazy():
+    """Verify that importing OpenAIProvider does not import the openai package into sys.modules."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "from src.llm.openai_provider import OpenAIProvider\n"
+        "assert 'openai' not in sys.modules, 'openai was unexpectedly imported!'\n"
+    )
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert res.returncode == 0, f"Lazy import check failed:\n{res.stderr}"
+
+
+def test_permanent_errors_not_retried_and_raise_provider_error(monkeypatch):
+    """Verify permanent errors (401, 403, 400, 429 quota) make exactly 1 attempt and raise ProviderError."""
+    from src.llm.base import ProviderError
+    from src.llm.openai_provider import OpenAIProvider
+    from src.llm.anthropic_provider import AnthropicProvider
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    # 1. OpenAI 401 Unauthorized
+    calls_401 = 0
+    class Client401:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_401
+                    calls_401 += 1
+                    err = Exception("Incorrect API key provided")
+                    err.status_code = 401
+                    raise err
+
+    prov_401 = OpenAIProvider.__new__(OpenAIProvider)
+    prov_401.api_key = "sk-fake"
+    prov_401.model = "gpt-4o-mini"
+    prov_401.client = Client401()
+    with pytest.raises(ProviderError) as exc_info:
+        prov_401.generate("test")
+    assert calls_401 == 1
+    assert "authentication/authorization" in str(exc_info.value).lower()
+
+    # 2. OpenAI 403 Forbidden
+    calls_403 = 0
+    class Client403:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_403
+                    calls_403 += 1
+                    err = Exception("Country or region not supported")
+                    err.status_code = 403
+                    raise err
+
+    prov_403 = OpenAIProvider.__new__(OpenAIProvider)
+    prov_403.api_key = "sk-fake"
+    prov_403.model = "gpt-4o-mini"
+    prov_403.client = Client403()
+    with pytest.raises(ProviderError) as exc_info:
+        prov_403.generate("test")
+    assert calls_403 == 1
+    assert "authentication/authorization" in str(exc_info.value).lower()
+
+    # 3. OpenAI 400 Bad Request
+    calls_400 = 0
+    class Client400:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_400
+                    calls_400 += 1
+                    err = Exception("Invalid max_tokens value")
+                    err.status_code = 400
+                    raise err
+
+    prov_400 = OpenAIProvider.__new__(OpenAIProvider)
+    prov_400.api_key = "sk-fake"
+    prov_400.model = "gpt-4o-mini"
+    prov_400.client = Client400()
+    with pytest.raises(ProviderError) as exc_info:
+        prov_400.generate("test")
+    assert calls_400 == 1
+    assert "bad request" in str(exc_info.value).lower()
+
+    # 4. OpenAI 429 Insufficient Quota
+    calls_quota_oai = 0
+    class ClientQuotaOAI:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_quota_oai
+                    calls_quota_oai += 1
+                    err = Exception("You exceeded your current quota, please check your plan and billing details.")
+                    err.status_code = 429
+                    err.code = "insufficient_quota"
+                    raise err
+
+    prov_quota_oai = OpenAIProvider.__new__(OpenAIProvider)
+    prov_quota_oai.api_key = "sk-fake"
+    prov_quota_oai.model = "gpt-4o-mini"
+    prov_quota_oai.client = ClientQuotaOAI()
+    with pytest.raises(ProviderError) as exc_info:
+        prov_quota_oai.generate("test")
+    assert calls_quota_oai == 1
+    assert str(exc_info.value) == "OpenAI quota exhausted: add credits at https://platform.openai.com/account/billing"
+
+    # 5. Anthropic 429 No Credits
+    calls_quota_anth = 0
+    class ClientQuotaAnth:
+        class messages:
+            @staticmethod
+            def create(*args, **kwargs):
+                nonlocal calls_quota_anth
+                calls_quota_anth += 1
+                err = Exception("Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.")
+                err.status_code = 429
+                raise err
+
+    prov_quota_anth = AnthropicProvider.__new__(AnthropicProvider)
+    prov_quota_anth.api_key = "sk-ant"
+    prov_quota_anth.model = "claude-haiku-5-5"
+    prov_quota_anth.client = ClientQuotaAnth()
+    with pytest.raises(ProviderError) as exc_info:
+        prov_quota_anth.generate("test")
+    assert calls_quota_anth == 1
+    assert str(exc_info.value) == "Anthropic quota exhausted: add credits at https://console.anthropic.com/settings/billing"
+
+
+def test_transient_errors_retried_three_times(monkeypatch):
+    """Verify transient errors (429 without quota, timeouts, connection errors, 5xx) make exactly 3 attempts."""
+    from src.llm.openai_provider import OpenAIProvider
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    # 1. 429 Rate Limit without quota
+    calls_429 = 0
+    class Client429:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_429
+                    calls_429 += 1
+                    err = Exception("Rate limit reached for requests per minute: 60")
+                    err.status_code = 429
+                    raise err
+
+    prov_429 = OpenAIProvider.__new__(OpenAIProvider)
+    prov_429.api_key = "sk-fake"
+    prov_429.model = "gpt-4o-mini"
+    prov_429.client = Client429()
+    with pytest.raises(Exception):
+        prov_429.generate("test")
+    assert calls_429 == 3
+
+    # 2. Timeout error
+    calls_timeout = 0
+    class ClientTimeout:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_timeout
+                    calls_timeout += 1
+                    raise TimeoutError("Read timed out")
+
+    prov_timeout = OpenAIProvider.__new__(OpenAIProvider)
+    prov_timeout.api_key = "sk-fake"
+    prov_timeout.model = "gpt-4o-mini"
+    prov_timeout.client = ClientTimeout()
+    with pytest.raises(TimeoutError):
+        prov_timeout.generate("test")
+    assert calls_timeout == 3
+
+    # 3. Connection error
+    calls_conn = 0
+    class ClientConn:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_conn
+                    calls_conn += 1
+                    raise ConnectionError("Connection refused by peer")
+
+    prov_conn = OpenAIProvider.__new__(OpenAIProvider)
+    prov_conn.api_key = "sk-fake"
+    prov_conn.model = "gpt-4o-mini"
+    prov_conn.client = ClientConn()
+    with pytest.raises(ConnectionError):
+        prov_conn.generate("test")
+    assert calls_conn == 3
+
+    # 4. 500 Internal Server Error
+    calls_500 = 0
+    class Client500:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(*args, **kwargs):
+                    nonlocal calls_500
+                    calls_500 += 1
+                    err = Exception("The server encountered an internal error and was unable to complete your request.")
+                    err.status_code = 500
+                    raise err
+
+    prov_500 = OpenAIProvider.__new__(OpenAIProvider)
+    prov_500.api_key = "sk-fake"
+    prov_500.model = "gpt-4o-mini"
+    prov_500.client = Client500()
+    with pytest.raises(Exception):
+        prov_500.generate("test")
+    assert calls_500 == 3
+

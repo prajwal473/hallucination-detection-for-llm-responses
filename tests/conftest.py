@@ -63,3 +63,16 @@ def block_external_sockets(request):
     finally:
         socket.socket.connect = orig_connect
         socket.create_connection = orig_create_connection
+
+
+@pytest.fixture(autouse=True)
+def fail_if_evaluation_results_created():
+    """Ensure no test newly creates 'evaluation_results/' in the workspace root."""
+    eval_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "evaluation_results")
+    existed_before = os.path.exists(eval_dir)
+    yield
+    if not existed_before and os.path.exists(eval_dir):
+        pytest.fail(
+            "Test created 'evaluation_results/' directory! "
+            "All EvaluationRunner instances in tests must specify out_dir=tmp_path."
+        )

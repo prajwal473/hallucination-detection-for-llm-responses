@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
@@ -121,19 +122,19 @@ class NLIDetector(BaseDetector):
                 return_tensors="pt",
             )
 
-            try:
-                import torch
-                if self.device == "cuda" and torch.cuda.is_available() and isinstance(inputs, dict):
+            torch_mod = sys.modules.get("torch")
+            if torch_mod is not None:
+                if self.device == "cuda" and torch_mod.cuda.is_available() and isinstance(inputs, dict):
                     inputs = {k: v.to("cuda") for k, v in inputs.items()}
-                with torch.no_grad():
+                with torch_mod.no_grad():
                     out = self._model(**inputs)
                     logits = getattr(out, "logits", out)
                     if hasattr(logits, "cpu"):
-                        probs = torch.softmax(logits, dim=-1).cpu().numpy()
+                        probs = torch_mod.softmax(logits, dim=-1).cpu().numpy()
                     else:
                         exp_l = np.exp(np.asarray(logits))
                         probs = exp_l / np.sum(exp_l, axis=-1, keepdims=True)
-            except ImportError:
+            else:
                 out = self._model(**inputs)
                 logits = getattr(out, "logits", out)
                 exp_l = np.exp(np.asarray(logits))

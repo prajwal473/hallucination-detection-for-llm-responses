@@ -137,3 +137,26 @@ def test_cli_rich_human_output_and_mock_banner(capsys):
     assert "MOCK PROVIDER ACTIVE" in out
     assert "Evaluation Summary" in out
     assert "Span Attribution" in out
+
+
+def test_cli_permanent_provider_error_exits_code_2(capsys):
+    """Verify that detect.py exits with code 2 on permanent ProviderError without producing a report."""
+    from src.llm.base import ProviderError
+
+    def fake_pipeline_run(*args, **kwargs):
+        raise ProviderError("OpenAI quota exhausted: add credits at https://platform.openai.com/account/billing")
+
+    with patch("src.pipeline.HallucinationDetector.run", side_effect=fake_pipeline_run):
+        code = main([
+            "--question", "What is quantum gravity?",
+            "--response", "Quantum gravity combines GR and QM.",
+            "--provider", "mock",
+            "--no-web",
+        ])
+
+    assert code == 2
+    captured = capsys.readouterr()
+    combined = captured.err + captured.out
+    assert "OpenAI quota exhausted: add credits at https://platform.openai.com/account/billing" in combined
+    assert "Evaluation Summary" not in captured.out
+

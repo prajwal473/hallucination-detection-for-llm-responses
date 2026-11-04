@@ -154,8 +154,14 @@ def test_faiss_index_if_installed():
 
     code = (
         "import faiss\n"
-        "idx = faiss.IndexFlatIP(4)\n"
-        "del idx\n"
+        "from src.retrieval.faiss_retriever import FAISSRetriever\n"
+        "from tests.test_retrieval import FakeEmbedder\n"
+        "from src.models import Claim\n"
+        "r = FAISSRetriever(embedder=FakeEmbedder(), top_k=1, force_numpy=False)\n"
+        "r.index_context('Testing real FAISS index flat IP.')\n"
+        "assert r._faiss_index is not None\n"
+        "res = r.retrieve(Claim(claim_id='c0', text='Testing FAISS', start_char=0, end_char=13))\n"
+        "assert len(res) == 1\n"
     )
     try:
         proc = subprocess.run(
@@ -165,26 +171,15 @@ def test_faiss_index_if_installed():
             timeout=60,
         )
     except Exception as e:
-        pytest.skip(f"Subprocess probe failed to run: {e}")
+        pytest.fail(f"Subprocess probe failed to run: {e}")
 
     if proc.returncode != 0:
-        pytest.skip(
+        if "ImportError" in proc.stderr or "ModuleNotFoundError" in proc.stderr or "DLL load failed" in proc.stderr:
+            pytest.skip(f"FAISS is not importable at all: {proc.stderr.strip()}")
+        pytest.fail(
             f"FAISS subprocess probe failed with exit code {proc.returncode}. "
             f"Stderr: {proc.stderr.strip()}"
         )
-
-    context = "Testing real FAISS index flat IP."
-    retriever = FAISSRetriever(
-        embedder=FakeEmbedder(),
-        top_k=1,
-        force_numpy=False,
-    )
-    retriever.index_context(context)
-    assert retriever._faiss_index is not None
-
-    claim = Claim(claim_id="c0", text="Testing FAISS", start_char=0, end_char=13)
-    results = retriever.retrieve(claim)
-    assert len(results) == 1
 
 
 class FakeHttpSession:

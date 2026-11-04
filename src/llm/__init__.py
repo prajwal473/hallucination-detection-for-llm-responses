@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from src.llm.base import BaseLLMProvider
+from src.llm.base import BaseLLMProvider, ProviderError
 from src.llm.factory import get_llm_provider
 from src.llm.mock import MockLLMProvider
 
@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BaseLLMProvider",
+    "ProviderError",
     "MockLLMProvider",
     "get_llm_provider",
     "OpenAIProvider",

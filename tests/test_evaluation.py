@@ -462,10 +462,10 @@ def test_budget_hits_mid_example_no_polluted_record(tmp_path):
     results = runner.execute()
     assert results.get("is_partial") is True
 
-    if runner.outputs_path.exists():
-        with open(runner.outputs_path, "r", encoding="utf-8") as f:
-            written_lines = [line.strip() for line in f if line.strip()]
-        assert len(written_lines) == 0
+    assert runner.outputs_path.exists()
+    with open(runner.outputs_path, "r", encoding="utf-8") as f:
+        written_lines = [line.strip() for line in f if line.strip()]
+    assert len(written_lines) == 0
 
 
 def test_wikibio_sentence_spans_with_abbreviations():
@@ -566,7 +566,7 @@ def test_processing_order_interleaves_dev_and_test_and_budget_stop(tmp_path):
         out_dir=str(tmp_path),
         resume=False,
         use_fixtures=True,
-        max_llm_calls=6,  # Allows a few examples before hitting budget
+        max_llm_calls=20,  # Allows >= 6 examples to complete before budget stop
     )
     results = runner.execute()
     assert results.get("is_partial") is True
@@ -575,6 +575,7 @@ def test_processing_order_interleaves_dev_and_test_and_budget_stop(tmp_path):
     with open(runner.outputs_path, "r", encoding="utf-8") as f:
         records = [json.loads(line) for line in f if line.strip()]
 
+    assert len(records) >= 6, f"Expected at least 6 completed examples, got {len(records)}"
     splits_written = {r["split"] for r in records}
     assert "dev" in splits_written and "test" in splits_written, (
         f"Expected both 'dev' and 'test' splits to be populated, got {splits_written}"
@@ -677,13 +678,14 @@ def test_wikibio_makes_zero_generate_samples_calls(tmp_path):
     assert not gen_samples_called, "WikiBio run called generate_samples unexpectedly!"
 
 
-def test_dry_run_anthropic_without_api_key(capsys, monkeypatch):
+def test_dry_run_anthropic_without_api_key(capsys, monkeypatch, tmp_path):
     """Verify that --dry-run for Anthropic executes without requiring an API key and counts 3 calls per SC sample."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     runner = EvaluationRunner(
         dataset="halueval_qa",
         max_examples=20,
         provider="anthropic",
+        out_dir=str(tmp_path / "dry_run_anthropic"),
         dry_run=True,
         use_fixtures=True,
     )
@@ -990,9 +992,12 @@ def test_wikibio_subject_extraction_deterministic_and_on_real_row():
     wiki_comma = "Marie Curie, born Maria Sklodowska, was a pioneering physicist and chemist."
     assert extract_wikibio_subject(wiki_bio_text=wiki_comma) == "Marie Curie"
 
-    # First words fallback
+    # First words fallback (when neither " (" nor comma present, or long clause)
+    # Must cap at a short noun phrase of at most 4 words
     wiki_fallback = "The famous French general Napoleon conquered extensive territories across Europe."
-    assert extract_wikibio_subject(wiki_bio_text=wiki_fallback) == "The famous French general Napoleon conquered"
+    extracted = extract_wikibio_subject(wiki_bio_text=wiki_fallback)
+    assert extracted == "The famous French general"
+    assert len(extracted.split()) <= 4
 
 
 def test_pricing_table_and_unknown_cost(tmp_path):
@@ -1074,8 +1079,20 @@ def test_sentence_level_abstained_claims_excluded(tmp_path):
         test_records=[record],
         chosen_detector_aggs={"nli": "mean", "llm_judge": "mean"},
     )
-    # For nli, sentence 0 has only an abstained claim -> excluded from scoring!
-    assert sl["uncovered_sentences"] >= 0
+    # Exact evaluated and uncovered counts: sentence 0 is uncovered because claim 0 was abstained
+    assert sl["uncovered_sentences"] == 1
+    assert sl["evaluated_sentences"] == 1
+
+    # Assert that an abstained claim never contributes a 0.5 score
+    from evaluation.metrics import compute_sentence_scores
+    # When claim 0 is excluded due to abstention, claim_spans_and_risks contains only claim 1
+    sent_spans = [(0, 20), (21, 40)]
+    claim_spans_and_risks = [((21, 40), 0.9)]
+    scores, uncovered_count = compute_sentence_scores(sent_spans, claim_spans_and_risks)
+    assert uncovered_count == 1
+    assert scores == [(1, 0.9)]
+    # Sentence 0 is not scored and no evaluated score is 0.5
+    assert not any(score == 0.5 for _, score in scores)
 
 
 def test_class_balance_warning_and_storing(tmp_path, capsys):
@@ -1109,5 +1126,70 @@ def test_class_balance_warning_and_storing(tmp_path, capsys):
     md = runner.generate_markdown_report(res)
     assert "SEVERE CLASS IMBALANCE" in md
     assert "5.0%" in md
+
+
+def test_preexisting_evaluation_results_survives_pytest_run():
+    """Prove that a pre-existing evaluation_results/ file survives a pytest run."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    eval_dir = repo_root / "evaluation_results"
+    sentinel = eval_dir / "survival_test_sentinel.txt"
+
+    created_eval_dir = not eval_dir.exists()
+    eval_dir.mkdir(parents=True, exist_ok=True)
+    sentinel.write_text("sentinel data survives", encoding="utf-8")
+
+    try:
+        # Run a quick isolated pytest run via subprocess
+        cmd = [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(repo_root / "tests" / "test_config.py"),
+            "-q",
+        ]
+        res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True)
+        assert res.returncode == 0, f"Pytest subprocess failed: {res.stdout}\n{res.stderr}"
+
+        # Assert sentinel file survived completely intact
+        assert sentinel.exists(), "Pre-existing file in evaluation_results/ was unexpectedly deleted!"
+        assert sentinel.read_text(encoding="utf-8") == "sentinel data survives"
+    finally:
+        if sentinel.exists():
+            sentinel.unlink()
+        if created_eval_dir and eval_dir.exists():
+            try:
+                eval_dir.rmdir()
+            except OSError:
+                pass
+
+
+def test_evaluate_permanent_provider_error_exits_code_2(capsys, tmp_path):
+    """Prove evaluate.py stops with exit code 2 and message on ProviderError without producing a report."""
+    from unittest.mock import patch
+    from evaluation.evaluate import main as eval_main
+    from src.llm.base import ProviderError
+
+    def fake_execute(*args, **kwargs):
+        raise ProviderError("OpenAI quota exhausted: add credits at https://platform.openai.com/account/billing")
+
+    with patch("evaluation.evaluate.EvaluationRunner.execute", side_effect=fake_execute):
+        code = eval_main([
+            "--dataset", "halueval_qa",
+            "--use-fixtures",
+            "--provider", "mock",
+            "--out-dir", str(tmp_path),
+        ])
+
+    assert code == 2
+    captured = capsys.readouterr()
+    assert "OpenAI quota exhausted: add credits at https://platform.openai.com/account/billing" in captured.err
+    # Verify no report was produced
+    assert not (tmp_path / "results.json").exists()
+    assert not (tmp_path / "results.md").exists()
+
 
 

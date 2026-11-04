@@ -12,6 +12,11 @@ from pydantic import BaseModel
 T = TypeVar("T", bound=BaseModel)
 
 
+class ProviderError(Exception):
+    """Raised when an LLM provider encounters a permanent, non-retryable error."""
+    pass
+
+
 class BaseLLMProvider(ABC):
     """Abstract interface defining the contract for all LLM providers."""
 

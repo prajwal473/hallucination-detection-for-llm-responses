@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
 from typing import Any, Dict, List, Optional
-from openai import OpenAI
 
 from src.llm.base import BaseLLMProvider
 from src.utils.rate_limiter import with_retry
@@ -13,11 +13,14 @@ from src.utils.rate_limiter import with_retry
 class OpenAIProvider(BaseLLMProvider):
     """LLM provider backed by OpenAI API."""
 
+    provider_name: str = "OpenAI"
+
     def __init__(
         self,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
         base_url: Optional[str] = None,
+        client: Optional[Any] = None,
     ) -> None:
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         if not self.api_key:
@@ -25,8 +28,27 @@ class OpenAIProvider(BaseLLMProvider):
                 "OpenAI API key must be provided via constructor or OPENAI_API_KEY environment variable."
             )
         self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        self.client = OpenAI(api_key=self.api_key, base_url=base_url)
+        self.base_url = base_url
+        self._client = client
+        self._thread_local = threading.local()
         self.last_token_usage = None
+
+    @property
+    def client(self) -> Any:
+        if self._client is None:
+            try:
+                from openai import OpenAI
+                self._client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+            except ImportError as e:
+                raise ImportError(
+                    "The 'openai' package is required to use OpenAIProvider. "
+                    "Install it with: pip install openai"
+                ) from e
+        return self._client
+
+    @client.setter
+    def client(self, value: Any) -> None:
+        self._client = value
 
     @with_retry(max_retries=3, initial_delay=1.0, backoff_factor=2.0)
     def generate(

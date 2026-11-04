@@ -13,10 +13,13 @@ from src.utils.rate_limiter import with_retry
 class AnthropicProvider(BaseLLMProvider):
     """LLM provider backed by Anthropic API."""
 
+    provider_name: str = "Anthropic"
+
     def __init__(
         self,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
+        client: Optional[Any] = None,
     ) -> None:
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         if not self.api_key:
@@ -24,16 +27,26 @@ class AnthropicProvider(BaseLLMProvider):
                 "Anthropic API key must be provided via constructor or ANTHROPIC_API_KEY environment variable."
             )
         self.model = model or os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
-        try:
-            from anthropic import Anthropic
-            self.client = Anthropic(api_key=self.api_key)
-        except ImportError as e:
-            raise ImportError(
-                "The 'anthropic' package is required to use AnthropicProvider. "
-                "Install it with: pip install anthropic"
-            ) from e
+        self._client = client
         self._thread_local = threading.local()
         self.last_token_usage = None
+
+    @property
+    def client(self) -> Any:
+        if self._client is None:
+            try:
+                from anthropic import Anthropic
+                self._client = Anthropic(api_key=self.api_key)
+            except ImportError as e:
+                raise ImportError(
+                    "The 'anthropic' package is required to use AnthropicProvider. "
+                    "Install it with: pip install anthropic"
+                ) from e
+        return self._client
+
+    @client.setter
+    def client(self, value: Any) -> None:
+        self._client = value
 
     @with_retry(max_retries=3, initial_delay=1.0, backoff_factor=2.0)
     def generate(

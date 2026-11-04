@@ -302,9 +302,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         allow_mock = (target_provider == "mock")
         try:
             llm_provider = get_llm_provider(target_provider, allow_mock_fallback=allow_mock)
-        except ValueError as pe:
-            err_console.print(f"[bold red]Provider Configuration Error:[/bold red] {pe}")
-            return 2
+        except (ValueError, Exception) as pe:
+            from src.llm.base import ProviderError
+            if isinstance(pe, (ValueError, ProviderError)):
+                err_console.print(f"[bold red]Provider Configuration Error:[/bold red] {pe}")
+                print(f"Error: {pe}", file=sys.stderr)
+                return 2
+            raise
 
         is_mock = getattr(llm_provider, "__class__", type(llm_provider)).__name__ == "MockLLMProvider"
 
@@ -315,7 +319,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         report = pipeline.run(question=args.question, response=response_text, context=context_text)
 
-    except Exception as e:
+    except BaseException as e:
+        from src.llm.base import ProviderError
+        if isinstance(e, ProviderError):
+            err_console.print(f"[bold red]Provider Error:[/bold red] {e}")
+            print(f"Error: {e}", file=sys.stderr)
+            return 2
         if args.verbose:
             import traceback
             traceback.print_exc()
