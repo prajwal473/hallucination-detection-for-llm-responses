@@ -14,6 +14,10 @@ from src.models import Claim, ClaimVerdict, DetectorResult, Evidence
 
 logger = logging.getLogger(__name__)
 
+# Process-level singleton cache for model, tokenizer, and label mapping keyed by (model_name, device)
+_MODEL_CACHE: Dict[Tuple[str, str], Tuple[Any, Any, Dict[str, int]]] = {}
+_CACHE_LOCK = threading.Lock()
+
 
 class NLIDetector(BaseDetector):
     """Detects factual consistency using an NLI cross-encoder model."""
@@ -74,31 +78,49 @@ class NLIDetector(BaseDetector):
             )
         return mapping
 
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Clear the process-level model and tokenizer cache."""
+        with _CACHE_LOCK:
+            _MODEL_CACHE.clear()
+
     def _load_model_and_tokenizer(self):
-        if self._model is None or self._tokenizer is None:
-            with self._load_lock:
-                if self._model is None or self._tokenizer is None:
-                    try:
-                        import torch
-                        from transformers import AutoModelForSequenceClassification, AutoTokenizer
-                    except ImportError as e:
-                        raise ImportError(
-                            "transformers and torch are required for NLIDetector. "
-                            "Install them with `pip install transformers torch`."
-                        ) from e
+        if self._model is not None and self._tokenizer is not None and self._label_mapping is not None:
+            return
 
-                    if self._tokenizer is None:
-                        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-                    if self._model is None:
-                        self._model = AutoModelForSequenceClassification.from_pretrained(self.model_name)
-                        self._model.eval()
-                        if self.device == "cuda" and torch.cuda.is_available():
-                            self._model.to("cuda")
+        cache_key = (self.model_name, self.device)
+        with _CACHE_LOCK:
+            if cache_key in _MODEL_CACHE:
+                cached_model, cached_tok, cached_mapping = _MODEL_CACHE[cache_key]
+                self._model = cached_model
+                self._tokenizer = self._tokenizer or cached_tok
+                self._label_mapping = self._label_mapping or cached_mapping
+                return
 
-                    id2label = getattr(self._model.config, "id2label", None) or {
-                        0: "contradiction", 1: "neutral", 2: "entailment"
-                    }
-                    self._label_mapping = self._resolve_label_mapping(id2label)
+            try:
+                import torch
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer
+            except ImportError as e:
+                raise ImportError(
+                    "transformers and torch are required for NLIDetector. "
+                    "Install them with `pip install transformers torch`."
+                ) from e
+
+            if self._tokenizer is None:
+                self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+            if self._model is None:
+                self._model = AutoModelForSequenceClassification.from_pretrained(self.model_name)
+                self._model.eval()
+                if self.device == "cuda" and torch.cuda.is_available():
+                    self._model.to("cuda")
+
+            id2label = getattr(self._model.config, "id2label", None) or {
+                0: "contradiction", 1: "neutral", 2: "entailment"
+            }
+            if self._label_mapping is None:
+                self._label_mapping = self._resolve_label_mapping(id2label)
+
+            _MODEL_CACHE[cache_key] = (self._model, self._tokenizer, self._label_mapping)
 
     def _predict_batch(self, pairs: List[Tuple[str, str]]) -> np.ndarray:
         if self.predict_fn is not None:

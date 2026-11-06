@@ -176,14 +176,19 @@ def split_into_sentences(text: str) -> List[Tuple[str, int, int]]:
                     current_pos = punct_end
                     continue
 
-        # Abbreviations
+        # Abbreviations and single-letter initials (e.g. "Arthur C. Clarke", "J. K. Rowling")
         preceding_text = text[start:punct_start].strip()
         last_word_match = re.search(r"([A-Za-z.]+)\Z", preceding_text)
         if last_word_match:
-            last_word = last_word_match.group(1).rstrip(".").lower()
+            raw_last_word = last_word_match.group(1).rstrip(".")
+            last_word = raw_last_word.lower()
             if last_word in abbrevs:
                 current_pos = closing_punct_end
                 continue
+            if text[punct_start] == "." and len(raw_last_word) == 1 and raw_last_word.isalpha():
+                if text[closing_punct_end:].strip():
+                    current_pos = closing_punct_end
+                    continue
 
         # Sentence end includes closing quotes/brackets
         s_end_cand = closing_punct_end

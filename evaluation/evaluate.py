@@ -672,6 +672,14 @@ class EvaluationRunner:
         chosen_detector_aggs: Dict[str, str],
     ) -> str:
         """Select best alternative score (mean, max, or noisy_or) for weighted ensemble on dev split."""
+        active_detectors = [
+            d for d in ["nli", "llm_judge", "self_consistency"]
+            if getattr(getattr(self.config.detectors, d, None), "enabled", True)
+        ]
+        if len(active_detectors) < 2:
+            print(f"[Ensemble Aggregation Selection] Fewer than 2 active detectors ({active_detectors}). Skipping ensemble aggregation selection.")
+            return "mean"
+
         candidate_aggs = ["mean", "max", "noisy_or"]
         best_agg = "mean"
         best_auroc = -1.0
@@ -708,6 +716,15 @@ class EvaluationRunner:
         calibrator = LogisticCalibratorAggregator(
             decision_thresholds=self.config.aggregation.decision_thresholds
         )
+
+        active_detectors = [
+            d for d in ["nli", "llm_judge", "self_consistency"]
+            if getattr(getattr(self.config.detectors, d, None), "enabled", True)
+        ]
+        if len(active_detectors) < 2:
+            chosen = "NLI-only" if active_detectors == ["nli"] else (active_detectors[0] if active_detectors else "none")
+            print(f"[Calibrator Selection] Fewer than 2 active detectors ({active_detectors}). Skipping calibrator selection.")
+            return chosen, calibrator, 0.5
 
         valid_dev = [r for r in dev_records if r.get("error") is None and r.get("status") != "incomplete"]
         X_list = []
@@ -788,6 +805,12 @@ class EvaluationRunner:
         chosen_ensemble_agg: str,
     ) -> Dict[str, Any]:
         """Compute metrics on held-out test split, excluding failures and evaluating common subset."""
+        active_detectors = [
+            d for d in ["nli", "llm_judge", "self_consistency"]
+            if getattr(getattr(self.config.detectors, d, None), "enabled", True)
+        ]
+        only_nli = (active_detectors == ["nli"])
+
         dev_records = [r for r in records if r["split"] == "dev"]
         test_records = [r for r in records if r["split"] == "test"]
 
@@ -795,12 +818,36 @@ class EvaluationRunner:
         for r in records:
             scores, feats = score_record(r, detector_aggs=chosen_detector_aggs, ensemble_agg=chosen_ensemble_agg)
             r["detector_scores"] = scores
-            if calibrator.is_fitted:
+            if only_nli:
+                r["detector_scores"]["NLI-only"] = scores.get("nli")
+            elif calibrator.is_fitted:
                 r["detector_scores"]["logistic_calibrator"] = float(calibrator.model.predict_proba(feats.reshape(1, -1))[0, 1])
             else:
                 r["detector_scores"]["logistic_calibrator"] = scores.get("weighted_ensemble", 0.5)
 
-        method_names = ["nli", "llm_judge", "self_consistency", "weighted_ensemble", "logistic_calibrator"]
+        if only_nli:
+            method_names = ["NLI-only"]
+            chosen_method = "NLI-only"
+        else:
+            method_names = list(active_detectors)
+            if len(active_detectors) >= 2:
+                method_names.append("weighted_ensemble")
+                if calibrator.is_fitted or chosen_method == "logistic_calibrator":
+                    method_names.append("logistic_calibrator")
+
+        # Per-claim evidence stats across all records
+        total_claims = 0
+        no_evidence_claims = 0
+        for r in records:
+            rep = r.get("report")
+            if not rep or not isinstance(rep, dict):
+                continue
+            for c in rep.get("claims", []):
+                total_claims += 1
+                ev = c.get("evidence", [])
+                if not ev:
+                    no_evidence_claims += 1
+        no_ev_rate = (no_evidence_claims / total_claims) if total_claims > 0 else 0.0
 
         incomplete_count = sum(1 for r in records if r.get("error") is not None or r.get("status") == "incomplete")
         valid_test = [r for r in test_records if r.get("error") is None and r.get("status") != "incomplete"]
@@ -830,6 +877,12 @@ class EvaluationRunner:
             "chosen_aggregation": chosen_method,
             "chosen_detector_aggregations": chosen_detector_aggs,
             "chosen_ensemble_aggregation": chosen_ensemble_agg,
+            "active_detectors": active_detectors,
+            "claim_evidence_stats": {
+                "total_claims": total_claims,
+                "no_evidence_claims": no_evidence_claims,
+                "no_evidence_rate": no_ev_rate,
+            },
             "total_examples": len(records),
             "dev_count": len(dev_records),
             "test_count": len(test_records),
@@ -914,29 +967,33 @@ class EvaluationRunner:
             }
 
         # 2. Common Non-Abstaining Subset Evaluation
-        common_records = [
-            r for r in valid_test
-            if all(r["detector_scores"].get(m) is not None for m in method_names)
-        ]
-        results["common_subset_count"] = len(common_records)
+        if len(active_detectors) >= 2 and not only_nli:
+            common_records = [
+                r for r in valid_test
+                if all(r["detector_scores"].get(m) is not None for m in method_names)
+            ]
+            results["common_subset_count"] = len(common_records)
 
-        if common_records:
-            common_labels = [r["label"] for r in common_records]
-            for method in method_names:
-                scores = [r["detector_scores"][method] for r in common_records]
-                thresh = results["methods"][method]["threshold"]
-                metrics = compute_binary_metrics(common_labels, scores, threshold=thresh)
-                ci = compute_bootstrap_ci(common_labels, scores, threshold=thresh, seed=self.seed)
-                results["common_subset"][method] = {
-                    "precision": metrics["precision"],
-                    "recall": metrics["recall"],
-                    "f1": metrics["f1"],
-                    "f1_ci": ci["f1_ci"],
-                    "accuracy": metrics["accuracy"],
-                    "auroc": metrics["auroc"],
-                    "auroc_ci": ci["auroc_ci"],
-                    "auprc": metrics["auprc"],
-                }
+            if common_records:
+                common_labels = [r["label"] for r in common_records]
+                for method in method_names:
+                    scores = [r["detector_scores"][method] for r in common_records]
+                    thresh = results["methods"][method]["threshold"]
+                    metrics = compute_binary_metrics(common_labels, scores, threshold=thresh)
+                    ci = compute_bootstrap_ci(common_labels, scores, threshold=thresh, seed=self.seed)
+                    results["common_subset"][method] = {
+                        "precision": metrics["precision"],
+                        "recall": metrics["recall"],
+                        "f1": metrics["f1"],
+                        "f1_ci": ci["f1_ci"],
+                        "accuracy": metrics["accuracy"],
+                        "auroc": metrics["auroc"],
+                        "auroc_ci": ci["auroc_ci"],
+                        "auprc": metrics["auprc"],
+                    }
+        else:
+            results["common_subset_count"] = 0
+            results["common_subset"] = {}
 
         # 3. Sentence-Level Evaluation (WikiBio) using preserved sentence_spans
         has_sentence_annotations = any(r.get("claim_labels") is not None for r in valid_test)
@@ -945,6 +1002,7 @@ class EvaluationRunner:
                 dev_records=[r for r in dev_records if r.get("error") is None],
                 test_records=valid_test,
                 chosen_detector_aggs=chosen_detector_aggs,
+                active_detectors=active_detectors,
             )
 
         return results
@@ -954,9 +1012,22 @@ class EvaluationRunner:
         dev_records: List[Dict[str, Any]],
         test_records: List[Dict[str, Any]],
         chosen_detector_aggs: Dict[str, str],
+        active_detectors: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Sentence-level factual veracity metrics across detectors, excluding sentences with no overlapping claims."""
-        methods = ["nli", "llm_judge", "self_consistency", "weighted_ensemble"]
+        if active_detectors is None:
+            active_detectors = [
+                d for d in ["nli", "llm_judge", "self_consistency"]
+                if getattr(getattr(self.config.detectors, d, None), "enabled", True)
+            ]
+        only_nli = (active_detectors == ["nli"])
+        if only_nli:
+            methods = ["NLI-only"]
+        else:
+            methods = list(active_detectors)
+            if len(active_detectors) >= 2:
+                methods.append("weighted_ensemble")
+
         sentence_results: Dict[str, Any] = {
             "methods": {},
             "uncovered_sentences": 0,
@@ -986,7 +1057,8 @@ class EvaluationRunner:
                         if risk is not None:
                             claim_spans_risks.append((span, float(risk)))
                     else:
-                        d_res = c.get("detector_results", {}).get(m)
+                        det_key = "nli" if m == "NLI-only" else m
+                        d_res = c.get("detector_results", {}).get(det_key)
                         if d_res:
                             v = d_res.get("verdict")
                             conf = d_res.get("confidence", 0.0)
@@ -1001,6 +1073,7 @@ class EvaluationRunner:
                         dev_data[m][0].append(labels[s_idx])
                         dev_data[m][1].append(s_score)
 
+        primary_baseline = "NLI-only" if only_nli else ("weighted_ensemble" if "weighted_ensemble" in methods else (methods[0] if methods else ""))
         for r in test_records:
             labels = r.get("claim_labels")
             spans = r.get("sentence_spans")
@@ -1018,7 +1091,8 @@ class EvaluationRunner:
                         if risk is not None:
                             claim_spans_risks.append((span, float(risk)))
                     else:
-                        d_res = c.get("detector_results", {}).get(m)
+                        det_key = "nli" if m == "NLI-only" else m
+                        d_res = c.get("detector_results", {}).get(det_key)
                         if d_res:
                             v = d_res.get("verdict")
                             conf = d_res.get("confidence", 0.0)
@@ -1028,7 +1102,7 @@ class EvaluationRunner:
                                 claim_spans_risks.append((span, float(mapped)))
 
                 valid_sent_scores, uncovered = compute_sentence_scores(spans, claim_spans_risks)
-                if m == "weighted_ensemble":
+                if m == primary_baseline:
                     total_uncovered_test += uncovered
                     total_eval_test += len(valid_sent_scores)
 
@@ -1091,6 +1165,11 @@ class EvaluationRunner:
                 sim_label = " simulated" if results.get("provider") == "mock" else ""
                 token_str = f"{tot_t:,}{sim_label} tokens ({p_t:,} prompt, {c_t:,} completion)"
 
+        ev_stats = results.get("claim_evidence_stats", {})
+        tot_claims = ev_stats.get("total_claims", 0)
+        no_ev_claims = ev_stats.get("no_evidence_claims", 0)
+        no_ev_rate = ev_stats.get("no_evidence_rate", 0.0)
+
         lines = [
             f"# Evaluation Results: {results['dataset'].upper()}",
             prov_model_line,
@@ -1099,6 +1178,7 @@ class EvaluationRunner:
             f"- **Samples**: {results['total_examples']} total ({results['dev_count']} dev / {results['test_count']} test)",
             f"- **Valid Test Evaluated**: {results.get('valid_test_count', 0)} (Failed: {results.get('failed_test_count', 0)})",
             f"- **Incomplete Examples (Excluded)**: {results.get('incomplete_examples_count', 0)}",
+            f"- **Per-Claim No Evidence**: {no_ev_claims} / {tot_claims} ({no_ev_rate:.1%})",
             f"- **LLM Calls Used**: {results.get('total_llm_calls_used', 0)}",
             f"- **Token Usage**: {token_str} | Estimated Cost: {cost_str}",
         ]
@@ -1122,12 +1202,25 @@ class EvaluationRunner:
                 f"(budget: {results.get('max_llm_calls')} calls).",
             ])
 
+        active_detectors = results.get("active_detectors")
+        if active_detectors is None and hasattr(self, "config") and hasattr(self.config, "detectors"):
+            active_detectors = [
+                d for d in ["nli", "llm_judge", "self_consistency"]
+                if getattr(getattr(self.config.detectors, d, None), "enabled", True)
+            ]
+        only_nli = (
+            results.get("chosen_aggregation") == "NLI-only"
+            or (active_detectors is not None and active_detectors == ["nli"])
+            or "NLI-only" in results.get("methods", {})
+        )
+
         det_aggs = results.get("chosen_detector_aggregations", {})
         ens_agg = results.get("chosen_ensemble_aggregation", "mean")
         if det_aggs:
             agg_str = ", ".join(f"`{k}`: {v}" for k, v in det_aggs.items())
             lines.append(f"- **Detector Aggregations**: {agg_str}")
-        lines.append(f"- **Ensemble Alternative**: `{ens_agg}`")
+        if not only_nli and (active_detectors is None or len(active_detectors) >= 2):
+            lines.append(f"- **Ensemble Alternative**: `{ens_agg}`")
 
         lines.extend([
             "",
@@ -1138,7 +1231,21 @@ class EvaluationRunner:
         ])
 
         methods = results.get("methods", {})
-        for name, m in methods.items():
+        if only_nli:
+            if "NLI-only" in methods:
+                rendered_methods = {"NLI-only": methods["NLI-only"]}
+            elif "nli" in methods:
+                rendered_methods = {"NLI-only": methods["nli"]}
+            else:
+                rendered_methods = methods
+        else:
+            rendered_methods = {}
+            for name, m in methods.items():
+                if active_detectors is not None and name in ("nli", "llm_judge", "self_consistency") and name not in active_detectors:
+                    continue
+                rendered_methods[name] = m
+
+        for name, m in rendered_methods.items():
             f1_str = format_metric(m["f1"], m["f1_ci"])
             auroc_str = format_metric(m["auroc"], m["auroc_ci"])
             agg_tag = f" ({det_aggs[name]})" if name in det_aggs else (f" ({ens_agg})" if name == "weighted_ensemble" else "")
@@ -1151,7 +1258,7 @@ class EvaluationRunner:
 
         # Common Subset Section
         common = results.get("common_subset", {})
-        if common:
+        if common and not only_nli and (active_detectors is None or len(active_detectors) >= 2):
             n_com = results.get("common_subset_count", 0)
             lines.extend([
                 "",
@@ -1161,6 +1268,8 @@ class EvaluationRunner:
                 "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
             ])
             for name, m in common.items():
+                if active_detectors is not None and name in ("nli", "llm_judge", "self_consistency") and name not in active_detectors:
+                    continue
                 f1_str = format_metric(m["f1"], m["f1_ci"])
                 auroc_str = format_metric(m["auroc"], m["auroc_ci"])
                 lines.append(
@@ -1180,10 +1289,15 @@ class EvaluationRunner:
                 "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
             ])
             for m_name, sm in sl.get("methods", {}).items():
+                if only_nli and m_name not in ("NLI-only", "nli"):
+                    continue
+                if not only_nli and active_detectors is not None and m_name in ("nli", "llm_judge", "self_consistency") and m_name not in active_detectors:
+                    continue
+                display_name = "NLI-only" if (only_nli and m_name == "nli") else m_name
                 f1_str = format_metric(sm["f1"], sm["f1_ci"])
                 auroc_str = format_metric(sm["auroc"], sm["auroc_ci"])
                 lines.append(
-                    f"| **{m_name}** | {f1_str} | {auroc_str} | {sm['auprc']:.3f} | "
+                    f"| **{display_name}** | {f1_str} | {auroc_str} | {sm['auprc']:.3f} | "
                     f"{sm['precision']:.3f} | {sm['recall']:.3f} | {sm['accuracy']:.3f} |"
                 )
 

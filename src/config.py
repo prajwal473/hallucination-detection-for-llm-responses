@@ -45,6 +45,7 @@ class RetrievalConfig(BaseModel):
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     allow_web_fallback: bool = True
     web_max_results: int = Field(default=3, gt=0)
+    web_timeout: float = Field(default=10.0, gt=0)
 
 
 class NLIThresholds(BaseModel):

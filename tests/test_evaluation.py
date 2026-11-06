@@ -1386,6 +1386,193 @@ def test_provider_none_evaluation_and_dry_run(tmp_path, capsys):
     assert "NLI-only, no LLM" in md_content
     assert "- **Provider / Model**: `none` (NLI-only, no LLM)" in md_content
     assert "0 tokens (NLI-only, no LLM)" in md_content
+    assert "- **Per-Claim No Evidence**:" in md_content
+    assert "| **NLI-only** |" in md_content
+    assert "| **llm_judge" not in md_content
+    assert "| **self_consistency" not in md_content
+    assert "| **weighted_ensemble" not in md_content
+    assert "| **logistic_calibrator" not in md_content
+    assert "Common Non-Abstaining Subset" not in md_content
+
+
+def test_markdown_report_per_claim_no_evidence_and_single_nli_only_row(tmp_path):
+    """Verify results.md includes per-claim no evidence counts, prints a single NLI-only row
+    when only NLI is active, and hides disabled detectors."""
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        resume=False,
+        use_fixtures=True,
+    )
+
+    # 1. Test NLI-only report
+    nli_only_results = {
+        "dataset": "halueval_qa",
+        "provider": "none",
+        "chosen_aggregation": "NLI-only",
+        "active_detectors": ["nli"],
+        "total_examples": 10,
+        "dev_count": 4,
+        "test_count": 6,
+        "claim_evidence_stats": {
+            "total_claims": 12,
+            "no_evidence_claims": 3,
+            "no_evidence_rate": 0.25,
+        },
+        "methods": {
+            "NLI-only": {
+                "threshold": 0.5,
+                "precision": 0.8,
+                "recall": 0.8,
+                "f1": 0.8,
+                "f1_ci": (0.6, 0.9),
+                "accuracy": 0.8,
+                "auroc": 0.85,
+                "auroc_ci": (0.7, 0.95),
+                "auprc": 0.82,
+                "abstentions": 0,
+                "abstention_rate": 0.0,
+                "failures": 0,
+            },
+        },
+    }
+    md_nli = runner.generate_markdown_report(nli_only_results)
+    assert "- **Per-Claim No Evidence**: 3 / 12 (25.0%)" in md_nli
+    assert "- **Chosen Method**: `NLI-only`" in md_nli
+    assert "| **NLI-only** |" in md_nli
+    assert "| **nli" not in md_nli
+    assert "| **llm_judge" not in md_nli
+    assert "| **self_consistency" not in md_nli
+    assert "| **weighted_ensemble" not in md_nli
+    assert "| **logistic_calibrator" not in md_nli
+    assert "Common Non-Abstaining Subset" not in md_nli
+
+    # Count table rows in response level performance
+    response_perf_section = md_nli.split("## Response-Level Performance")[1].split("##")[0] if "##" in md_nli.split("## Response-Level Performance")[1] else md_nli.split("## Response-Level Performance")[1]
+    data_rows = [line for line in response_perf_section.strip().split("\n") if line.startswith("| **")]
+    assert len(data_rows) == 1
+    assert data_rows[0].startswith("| **NLI-only** |")
+
+    # 2. Test hiding disabled detectors when self_consistency is disabled
+    runner_no_sc = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path / "no_sc"),
+        resume=False,
+        use_fixtures=True,
+        no_self_consistency=True,
+    )
+    partial_results = {
+        "dataset": "halueval_qa",
+        "provider": "mock",
+        "chosen_aggregation": "weighted_ensemble",
+        "active_detectors": ["nli", "llm_judge"],
+        "total_examples": 10,
+        "dev_count": 4,
+        "test_count": 6,
+        "claim_evidence_stats": {
+            "total_claims": 8,
+            "no_evidence_claims": 1,
+            "no_evidence_rate": 0.125,
+        },
+        "methods": {
+            "nli": {
+                "threshold": 0.5,
+                "precision": 0.8,
+                "recall": 0.8,
+                "f1": 0.8,
+                "f1_ci": (0.6, 0.9),
+                "accuracy": 0.8,
+                "auroc": 0.85,
+                "auroc_ci": (0.7, 0.95),
+                "auprc": 0.82,
+                "abstentions": 0,
+                "abstention_rate": 0.0,
+                "failures": 0,
+            },
+            "llm_judge": {
+                "threshold": 0.5,
+                "precision": 0.85,
+                "recall": 0.85,
+                "f1": 0.85,
+                "f1_ci": (0.65, 0.95),
+                "accuracy": 0.85,
+                "auroc": 0.90,
+                "auroc_ci": (0.75, 0.98),
+                "auprc": 0.88,
+                "abstentions": 0,
+                "abstention_rate": 0.0,
+                "failures": 0,
+            },
+            "self_consistency": {
+                "threshold": 0.5,
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "f1_ci": (0.0, 0.0),
+                "accuracy": 0.0,
+                "auroc": -1.0,
+                "auroc_ci": (-1.0, -1.0),
+                "auprc": 0.0,
+                "abstentions": 6,
+                "abstention_rate": 1.0,
+                "failures": 0,
+            },
+            "weighted_ensemble": {
+                "threshold": 0.5,
+                "precision": 0.9,
+                "recall": 0.9,
+                "f1": 0.9,
+                "f1_ci": (0.7, 0.98),
+                "accuracy": 0.9,
+                "auroc": 0.92,
+                "auroc_ci": (0.78, 0.98),
+                "auprc": 0.91,
+                "abstentions": 0,
+                "abstention_rate": 0.0,
+                "failures": 0,
+            },
+        },
+    }
+    md_partial = runner_no_sc.generate_markdown_report(partial_results)
+    assert "- **Per-Claim No Evidence**: 1 / 8 (12.5%)" in md_partial
+    assert "| **nli" in md_partial
+    assert "| **llm_judge" in md_partial
+    assert "| **weighted_ensemble" in md_partial
+    assert "| **self_consistency" not in md_partial
+
+
+def test_skip_calibrator_selection_with_fewer_than_two_detectors(tmp_path):
+    """Verify calibrator selection is skipped when fewer than 2 detectors are active."""
+    runner = EvaluationRunner(
+        dataset="halueval_qa",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        resume=False,
+        use_fixtures=True,
+        no_self_consistency=True,
+        no_judge=True,
+    )
+    assert runner.config.detectors.nli.enabled is True
+    assert runner.config.detectors.llm_judge.enabled is False
+    assert runner.config.detectors.self_consistency.enabled is False
+
+    chosen_method, calibrator, cv_auroc = runner.train_and_select_calibrator(
+        dev_records=[],
+        chosen_detector_aggs={"nli": "mean"},
+        chosen_ensemble_agg="mean",
+    )
+    assert chosen_method == "NLI-only"
+    assert calibrator.is_fitted is False
+    assert cv_auroc == 0.5
+
 
 
 

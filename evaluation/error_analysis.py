@@ -97,6 +97,8 @@ def generate_error_analysis(
     for r in eval_pool:
         label = r.get("label", 0)
         score = r.get("detector_scores", {}).get(method)
+        if score is None and method == "NLI-only":
+            score = r.get("detector_scores", {}).get("nli")
         if score is None:
             score = 0.5
 
@@ -153,7 +155,11 @@ def generate_error_analysis(
         lines.append("_No false positives recorded in this evaluation run._\n")
     else:
         for idx, (margin, r) in enumerate(top_fp, 1):
-            score = r.get("detector_scores", {}).get(method, 0.5)
+            score = r.get("detector_scores", {}).get(method)
+            if score is None and method == "NLI-only":
+                score = r.get("detector_scores", {}).get("nli")
+            if score is None:
+                score = 0.5
             lines.append(f"### FP #{idx}: Example `{r.get('id')}` (Score: {score:.3f}, Margin: +{margin:.3f})")
             lines.append(f"- **Question**: {r.get('question')}")
             lines.append(f"- **Response**: {r.get('response')}")
@@ -199,7 +205,11 @@ def generate_error_analysis(
         lines.append("_No false negatives recorded in this evaluation run._\n")
     else:
         for idx, (margin, r) in enumerate(top_fn, 1):
-            score = r.get("detector_scores", {}).get(method, 0.5)
+            score = r.get("detector_scores", {}).get(method)
+            if score is None and method == "NLI-only":
+                score = r.get("detector_scores", {}).get("nli")
+            if score is None:
+                score = 0.5
             lines.append(f"### FN #{idx}: Example `{r.get('id')}` (Score: {score:.3f}, Margin: +{margin:.3f})")
             lines.append(f"- **Question**: {r.get('question')}")
             lines.append(f"- **Response**: {r.get('response')}")

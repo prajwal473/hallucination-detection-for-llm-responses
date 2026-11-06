@@ -152,6 +152,57 @@ def test_build_detectors_factory():
     assert detectors["self_consistency"].nli_detector is detectors["nli"]
 
 
+def test_nli_model_loaded_once_and_reused_across_examples(monkeypatch):
+    """Verify NLI model and tokenizer are loaded once per process and reused across examples."""
+    from unittest.mock import MagicMock
+    import transformers
+    from src.detectors.nli_detector import NLIDetector
+
+    NLIDetector.clear_cache()
+
+    model_loads = 0
+    tokenizer_loads = 0
+
+    dummy_model = MagicMock()
+    dummy_model.config.id2label = {0: "contradiction", 1: "neutral", 2: "entailment"}
+    dummy_model.eval.return_value = dummy_model
+
+    dummy_tokenizer = MagicMock()
+    dummy_tokenizer.return_value = {"input_ids": [1, 2, 3]}
+
+    def fake_from_pretrained_model(*args, **kwargs):
+        nonlocal model_loads
+        model_loads += 1
+        return dummy_model
+
+    def fake_from_pretrained_tok(*args, **kwargs):
+        nonlocal tokenizer_loads
+        tokenizer_loads += 1
+        return dummy_tokenizer
+
+    monkeypatch.setattr(transformers.AutoModelForSequenceClassification, "from_pretrained", fake_from_pretrained_model)
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", fake_from_pretrained_tok)
+
+    try:
+        # Example 1: first detector / first example
+        det1 = NLIDetector(model_name="test-cross-encoder-singleton")
+        det1._load_model_and_tokenizer()
+        assert model_loads == 1
+        assert tokenizer_loads == 1
+        assert det1._model is dummy_model
+
+        # Example 2: second detector / second example
+        det2 = NLIDetector(model_name="test-cross-encoder-singleton")
+        det2._load_model_and_tokenizer()
+        # Exactly one model and tokenizer instance across both examples
+        assert model_loads == 1
+        assert tokenizer_loads == 1
+        assert det2._model is det1._model
+        assert det2._tokenizer is det1._tokenizer
+    finally:
+        NLIDetector.clear_cache()
+
+
 @pytest.mark.slow
 def test_real_deberta_nli_cross_encoder():
     """Slow integration test with the real cross-encoder/nli-deberta-v3-small model."""

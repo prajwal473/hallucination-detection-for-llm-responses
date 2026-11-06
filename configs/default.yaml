@@ -27,6 +27,7 @@ retrieval:
   embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
   allow_web_fallback: true         # Search Wikipedia / Web if no context is provided
   web_max_results: 3
+  web_timeout: 10.0                # Web search timeout in seconds
 
 detectors:
   nli:

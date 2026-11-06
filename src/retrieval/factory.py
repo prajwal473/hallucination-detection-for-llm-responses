@@ -56,8 +56,10 @@ def get_retriever(
     # 2. If no context but web fallback is allowed, use WebRetriever with web_max_results
     if retrieval_cfg.allow_web_fallback:
         web_cache = cache_dir if cache_dir is not None else ".cache/web_retrieval"
+        web_timeout = getattr(retrieval_cfg, "web_timeout", 10.0)
         return WebRetriever(
             top_k=retrieval_cfg.web_max_results,
+            timeout=web_timeout,
             custom_search_fn=custom_search_fn,
             cache_dir=web_cache,
         )

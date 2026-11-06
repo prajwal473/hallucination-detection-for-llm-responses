@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_ddgs_class():
-    """Import DDGS, trying `ddgs` package first, then `duckduckgo_search`."""
+    """Import DDGS, using `ddgs` package."""
     try:
         from ddgs import DDGS
         return DDGS
@@ -36,7 +36,7 @@ class WebRetriever(BaseRetriever):
     def __init__(
         self,
         top_k: int = 3,
-        timeout: float = 5.0,
+        timeout: float = 10.0,
         cache_dir: Optional[str] = ".cache/web_retrieval",
         custom_search_fn: Optional[Callable[[str, int], List[Dict[str, str]]]] = None,
         http_session: Optional[Any] = None,
@@ -155,7 +155,7 @@ class WebRetriever(BaseRetriever):
 
         results: List[Evidence] = []
         try:
-            with ddgs_cls() as ddgs:
+            with ddgs_cls(timeout=int(self.timeout)) as ddgs:
                 ddg_results = list(ddgs.text(query, max_results=limit))
                 for rank, res in enumerate(ddg_results):
                     snippet = res.get("body", "").strip()

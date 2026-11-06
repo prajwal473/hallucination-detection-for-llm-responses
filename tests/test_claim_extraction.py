@@ -4,7 +4,33 @@ import json
 from src.claim_extraction.llm_extractor import LLMClaimExtractor
 from src.claim_extraction.rule_extractor import RuleClaimExtractor
 from src.llm.mock import MockLLMProvider
-from src.utils.text_utils import find_best_span
+from src.utils.text_utils import find_best_span, split_into_sentences
+
+
+def test_split_into_sentences_single_letter_initials():
+    """Verify split_into_sentences does not split after single-letter initials like 'Arthur C. Clarke'."""
+    text1 = "Arthur C. Clarke was a British science fiction writer."
+    sents1 = split_into_sentences(text1)
+    assert len(sents1) == 1
+    assert sents1[0][0] == "Arthur C. Clarke was a British science fiction writer."
+
+    text2 = "Arthur C. Clarke wrote 2001. Philip K. Dick wrote Blade Runner."
+    sents2 = split_into_sentences(text2)
+    assert len(sents2) == 2
+    assert sents2[0][0] == "Arthur C. Clarke wrote 2001."
+    assert sents2[1][0] == "Philip K. Dick wrote Blade Runner."
+
+    # Multiple initials
+    text3 = "J. K. Rowling wrote Harry Potter."
+    sents3 = split_into_sentences(text3)
+    assert len(sents3) == 1
+    assert sents3[0][0] == "J. K. Rowling wrote Harry Potter."
+
+    # RuleClaimExtractor extraction on name with initial
+    extractor = RuleClaimExtractor(max_claims=5)
+    claims = extractor.extract("Who is Arthur C. Clarke?", text1)
+    assert len(claims) == 1
+    assert "Arthur C. Clarke" in claims[0].text
 
 
 def test_rule_extractor_abbreviations_and_decimals():
