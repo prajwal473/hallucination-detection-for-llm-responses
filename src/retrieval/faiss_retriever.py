@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+import threading
+from typing import Any, Dict, List, Optional
 import numpy as np
 
 from src.models import Claim, Evidence
@@ -76,8 +77,12 @@ def chunk_text_by_words(
     return chunks
 
 
+_EMBEDDER_CACHE: Dict[str, Any] = {}
+_EMBEDDER_CACHE_LOCK = threading.Lock()
+
+
 class SentenceTransformersEmbedder:
-    """Lazy-loaded sentence-transformers embedder."""
+    """Lazy-loaded sentence-transformers embedder with process-level model caching."""
 
     def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> None:
         self.model_name = model_name
@@ -85,15 +90,24 @@ class SentenceTransformersEmbedder:
 
     def _get_model(self):
         if self._model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-            except ImportError as e:
-                raise ImportError(
-                    "sentence-transformers is required for default embeddings. "
-                    "Install with `pip install sentence-transformers`."
-                ) from e
-            self._model = SentenceTransformer(self.model_name)
+            with _EMBEDDER_CACHE_LOCK:
+                if self.model_name not in _EMBEDDER_CACHE:
+                    try:
+                        from sentence_transformers import SentenceTransformer
+                    except ImportError as e:
+                        raise ImportError(
+                            "sentence-transformers is required for default embeddings. "
+                            "Install with `pip install sentence-transformers`."
+                        ) from e
+                    _EMBEDDER_CACHE[self.model_name] = SentenceTransformer(self.model_name)
+                self._model = _EMBEDDER_CACHE[self.model_name]
         return self._model
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Clear singleton embedder cache (useful for test isolation)."""
+        with _EMBEDDER_CACHE_LOCK:
+            _EMBEDDER_CACHE.clear()
 
     def encode(self, texts: List[str]) -> np.ndarray:
         model = self._get_model()

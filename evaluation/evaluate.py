@@ -271,6 +271,38 @@ def extract_detector_response_scores(
     return scores
 
 
+def is_record_incomplete(record: Dict[str, Any]) -> bool:
+    """Determine if an evaluation record is incomplete and should be excluded from metrics.
+
+    An example is marked incomplete if:
+      - It explicitly encountered an execution error or has status == 'incomplete'
+      - Context was provided, but every claim got zero evidence
+      - Context zero evidence flag was recorded in report metadata
+      - Any detector reported an error on any claim or extraction fell back
+    """
+    if record.get("error") is not None or record.get("status") == "incomplete":
+        return True
+
+    ctx = record.get("context", "")
+    has_ctx = bool(ctx and str(ctx).strip())
+    rep = record.get("report") or {}
+    claims = rep.get("claims", [])
+    if has_ctx and claims and all(len(c.get("evidence", [])) == 0 for c in claims):
+        return True
+
+    meta = rep.get("metadata") or {}
+    if meta.get("context_zero_evidence") or meta.get("extraction_fallback") or meta.get("any_detector_error"):
+        return True
+
+    for c in claims:
+        for det_res in c.get("detector_results", {}).values():
+            is_err = det_res.get("error", False) if isinstance(det_res, dict) else getattr(det_res, "error", False)
+            if is_err:
+                return True
+
+    return False
+
+
 def split_dev_test(
     examples: Sequence[EvalExample],
     dev_fraction: float = 0.3,
@@ -457,7 +489,7 @@ class EvaluationRunner:
                     from src.retrieval.base import NullRetriever
                     return NullRetriever()
                 from src.retrieval.factory import get_retriever
-                return get_retriever(config=config, context=context)
+                return get_retriever(config=config, context=context, embedder=self.embedder)
 
             self.pipeline = HallucinationDetector(
                 config=self.config,
@@ -514,7 +546,7 @@ class EvaluationRunner:
                     f"Run with --no-resume to recompute from scratch or specify a different --out-dir."
                 )
 
-            if record.get("status") == "incomplete":
+            if is_record_incomplete(record):
                 # Incomplete examples must not be treated as cached successes; re-run them!
                 continue
             cached[record["id"]] = record
@@ -595,13 +627,17 @@ class EvaluationRunner:
                     is_incomplete = True
                 else:
                     meta = report.metadata or {}
-                    if meta.get("extraction_fallback") or meta.get("any_detector_error"):
+                    if meta.get("extraction_fallback") or meta.get("any_detector_error") or meta.get("context_zero_evidence"):
                         is_incomplete = True
                     for cv in report.claims:
                         for det_res in cv.detector_results.values():
                             if getattr(det_res, "error", False):
                                 is_incomplete = True
                                 break
+                    # Any example where context was provided but every claim got zero evidence must be marked incomplete
+                    has_context = bool(example.context and str(example.context).strip())
+                    if has_context and report.claims and all(len(cv.evidence) == 0 for cv in report.claims):
+                        is_incomplete = True
 
                 record = {
                     "id": example.id,
@@ -646,7 +682,7 @@ class EvaluationRunner:
                 scores: List[float] = []
                 labels: List[int] = []
                 for r in dev_records:
-                    if r.get("error") is not None or r.get("status") == "incomplete":
+                    if is_record_incomplete(r):
                         continue
                     rec_scores, _ = score_record(r, detector_aggs={det: method}, ensemble_agg="mean")
                     s = rec_scores.get(det)
@@ -688,7 +724,7 @@ class EvaluationRunner:
             scores: List[float] = []
             labels: List[int] = []
             for r in dev_records:
-                if r.get("error") is not None or r.get("status") == "incomplete":
+                if is_record_incomplete(r):
                     continue
                 rec_scores, _ = score_record(r, detector_aggs=chosen_detector_aggs, ensemble_agg=agg)
                 s = rec_scores.get("weighted_ensemble")
@@ -726,7 +762,7 @@ class EvaluationRunner:
             print(f"[Calibrator Selection] Fewer than 2 active detectors ({active_detectors}). Skipping calibrator selection.")
             return chosen, calibrator, 0.5
 
-        valid_dev = [r for r in dev_records if r.get("error") is None and r.get("status") != "incomplete"]
+        valid_dev = [r for r in dev_records if not is_record_incomplete(r)]
         X_list = []
         y_list = []
         groups = []
@@ -849,8 +885,8 @@ class EvaluationRunner:
                     no_evidence_claims += 1
         no_ev_rate = (no_evidence_claims / total_claims) if total_claims > 0 else 0.0
 
-        incomplete_count = sum(1 for r in records if r.get("error") is not None or r.get("status") == "incomplete")
-        valid_test = [r for r in test_records if r.get("error") is None and r.get("status") != "incomplete"]
+        incomplete_count = sum(1 for r in records if is_record_incomplete(r))
+        valid_test = [r for r in test_records if not is_record_incomplete(r)]
         total_failures = len(test_records) - len(valid_test)
 
         has_tokens = bool(self.counting_llm and self.counting_llm.has_tracked_tokens)
@@ -909,12 +945,12 @@ class EvaluationRunner:
             dev_scores = [
                 r["detector_scores"].get(method)
                 for r in dev_records
-                if r.get("error") is None and r.get("status") != "incomplete" and r["detector_scores"].get(method) is not None
+                if not is_record_incomplete(r) and r["detector_scores"].get(method) is not None
             ]
             dev_labels = [
                 r["label"]
                 for r in dev_records
-                if r.get("error") is None and r.get("status") != "incomplete" and r["detector_scores"].get(method) is not None
+                if not is_record_incomplete(r) and r["detector_scores"].get(method) is not None
             ]
 
             optimal_thresh = find_optimal_threshold(dev_labels, dev_scores, metric="f1")
@@ -999,7 +1035,7 @@ class EvaluationRunner:
         has_sentence_annotations = any(r.get("claim_labels") is not None for r in valid_test)
         if has_sentence_annotations:
             results["sentence_level"] = self._compute_sentence_level_metrics(
-                dev_records=[r for r in dev_records if r.get("error") is None],
+                dev_records=[r for r in dev_records if not is_record_incomplete(r)],
                 test_records=valid_test,
                 chosen_detector_aggs=chosen_detector_aggs,
                 active_detectors=active_detectors,

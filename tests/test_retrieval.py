@@ -297,3 +297,26 @@ def test_factory_selection_logic(tmp_path):
     assert r3.__class__.__name__ == "NullRetriever"
     claim = Claim(claim_id="c0", text="Claim", start_char=0, end_char=5)
     assert r3.retrieve(claim) == []
+
+
+def test_sentence_transformers_embedder_caches_model_across_instances():
+    """Verify SentenceTransformersEmbedder caches the model across instances to avoid memory exhaustion."""
+    from unittest.mock import MagicMock, patch
+    from src.retrieval.faiss_retriever import SentenceTransformersEmbedder
+
+    SentenceTransformersEmbedder.clear_cache()
+    mock_model = MagicMock()
+
+    with patch("sentence_transformers.SentenceTransformer", return_value=mock_model) as mock_st:
+        emb1 = SentenceTransformersEmbedder(model_name="test-model")
+        _ = emb1._get_model()
+
+        emb2 = SentenceTransformersEmbedder(model_name="test-model")
+        _ = emb2._get_model()
+
+        # Should only have called SentenceTransformer once
+        assert mock_st.call_count == 1
+        assert emb1._get_model() is emb2._get_model()
+
+    SentenceTransformersEmbedder.clear_cache()
+

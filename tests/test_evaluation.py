@@ -1574,6 +1574,117 @@ def test_skip_calibrator_selection_with_fewer_than_two_detectors(tmp_path):
     assert cv_auroc == 0.5
 
 
+def test_context_provided_zero_evidence_marked_incomplete_and_excluded_from_metrics(tmp_path):
+    """Verify that any example where context was provided but every claim got zero evidence
+    is marked 'incomplete', excluded from metrics, reported in results.md, and re-run on resume."""
+    from evaluation.evaluate import is_record_incomplete
+    from src.pipeline import HallucinationDetector
+
+    # 1. Unit test is_record_incomplete
+    rec_with_ctx_zero_ev = {
+        "context": "Marie Curie was a physicist and chemist.",
+        "status": "complete",
+        "error": None,
+        "report": {
+            "claims": [
+                {"claim": {"text": "She won a Nobel Prize."}, "evidence": []},
+                {"claim": {"text": "She lived in Paris."}, "evidence": []},
+            ],
+            "metadata": {"context_zero_evidence": True},
+        },
+    }
+    assert is_record_incomplete(rec_with_ctx_zero_ev) is True
+
+    rec_with_ctx_has_ev = {
+        "context": "Marie Curie was a physicist and chemist.",
+        "status": "complete",
+        "error": None,
+        "report": {
+            "claims": [
+                {"claim": {"text": "She won a Nobel Prize."}, "evidence": [{"text": "Nobel Prize in Physics", "source": "context"}]},
+            ],
+            "metadata": {"context_zero_evidence": False},
+        },
+    }
+    assert is_record_incomplete(rec_with_ctx_has_ev) is False
+
+    rec_no_ctx_zero_ev = {
+        "context": "",
+        "status": "complete",
+        "error": None,
+        "report": {
+            "claims": [
+                {"claim": {"text": "She won a Nobel Prize."}, "evidence": []},
+            ],
+            "metadata": {"context_zero_evidence": False},
+        },
+    }
+    assert is_record_incomplete(rec_no_ctx_zero_ev) is False
+
+    # 2. End-to-end test with EvaluationRunner on wikibio_gpt3
+    original_run = HallucinationDetector.run
+    call_idx = 0
+
+    def patched_run(self, *args, **kwargs):
+        nonlocal call_idx
+        report = original_run(self, *args, **kwargs)
+        if call_idx == 0:
+            # Simulate retriever failure yielding zero evidence for all claims on example 0
+            for cv in report.claims:
+                cv.evidence = []
+            if report.metadata:
+                report.metadata["context_zero_evidence"] = True
+        call_idx += 1
+        return report
+
+    eval_out = tmp_path / "eval_ctx_zero_ev"
+    from unittest.mock import patch
+    from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+
+    with patch.object(HallucinationDetector, "run", patched_run):
+        runner1 = EvaluationRunner(
+            dataset="wikibio_gpt3",
+            max_examples=4,
+            seed=42,
+            provider="mock",
+            out_dir=str(eval_out),
+            resume=False,
+            use_fixtures=True,
+            embedder=DeterministicOfflineEmbedder(),
+            nli_predict_fn=default_offline_nli_predict,
+        )
+        res1 = runner1.execute()
+
+    # Verify example 0 was written with status "incomplete"
+    with open(runner1.outputs_path, "r", encoding="utf-8") as f:
+        records1 = [json.loads(line) for line in f if line.strip()]
+
+    incomplete_recs = [r for r in records1 if r["status"] == "incomplete"]
+    assert len(incomplete_recs) >= 1
+    assert res1["incomplete_examples_count"] >= 1
+
+    # Verify results.md reports incomplete examples count
+    md_text = runner1.results_md_path.read_text(encoding="utf-8")
+    assert f"- **Incomplete Examples (Excluded)**: {res1['incomplete_examples_count']}" in md_text
+
+    # Verify resume re-runs incomplete examples
+    runner2 = EvaluationRunner(
+        dataset="wikibio_gpt3",
+        max_examples=4,
+        seed=42,
+        provider="mock",
+        out_dir=str(eval_out),
+        resume=True,
+        use_fixtures=True,
+        embedder=DeterministicOfflineEmbedder(),
+        nli_predict_fn=default_offline_nli_predict,
+    )
+    cached = runner2._load_cached_outputs()
+    for inc_rec in incomplete_recs:
+        assert inc_rec["id"] not in cached
+
+
+
 
 
 

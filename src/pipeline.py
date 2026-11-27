@@ -218,6 +218,8 @@ class HallucinationDetector:
         elapsed["retrieval"] = time.perf_counter() - t0
 
         total_ev_count = sum(len(evs) for evs in claim_evidence.values())
+        context_provided = bool(context and str(context).strip())
+        context_zero_evidence = bool(context_provided and len(claims) > 0 and total_ev_count == 0)
         if len(claims) > 0 and total_ev_count == 0:
             warnings.append("retrieval returned no evidence for all claims")
 
@@ -317,6 +319,8 @@ class HallucinationDetector:
         metadata = {
             "detectors_used": list(self.detectors.keys()),
             "retrieval_mode": retrieval_mode,
+            "context_provided": context_provided,
+            "context_zero_evidence": context_zero_evidence,
             "error_counts": error_counts,
             "claim_count": len(claim_verifications),
             "elapsed_times": elapsed,
