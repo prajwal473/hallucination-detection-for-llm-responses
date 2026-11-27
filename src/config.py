@@ -58,6 +58,8 @@ class NLIDetectorConfig(BaseModel):
     model_name: str = "cross-encoder/nli-deberta-v3-small"
     device: str = "cpu"
     batch_size: int = Field(default=16, gt=0)
+    max_length: int = Field(default=512, gt=0)
+    max_evidence_chunks: Optional[int] = Field(default=None, gt=0)
     judge_without_evidence: bool = False
     thresholds: NLIThresholds = Field(default_factory=NLIThresholds)
 

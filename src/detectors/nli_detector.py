@@ -27,6 +27,8 @@ class NLIDetector(BaseDetector):
         model_name: str = "cross-encoder/nli-deberta-v3-small",
         device: str = "cpu",
         batch_size: int = 16,
+        max_length: int = 512,
+        max_evidence_chunks: Optional[int] = None,
         thresholds: Optional[NLIThresholds] = None,
         enabled: bool = True,
         judge_without_evidence: bool = False,
@@ -42,6 +44,8 @@ class NLIDetector(BaseDetector):
         self.model_name = model_name
         self.device = device
         self.batch_size = batch_size
+        self.max_length = max_length
+        self.max_evidence_chunks = max_evidence_chunks
         self.thresholds = thresholds or NLIThresholds()
         self.predict_fn = predict_fn
         self.id2label = id2label
@@ -139,7 +143,7 @@ class NLIDetector(BaseDetector):
                 premises,
                 hypotheses,
                 truncation="only_first",
-                max_length=512,
+                max_length=self.max_length,
                 padding=True,
                 return_tensors="pt",
             )
@@ -148,7 +152,8 @@ class NLIDetector(BaseDetector):
             if torch_mod is not None:
                 if self.device == "cuda" and torch_mod.cuda.is_available() and isinstance(inputs, dict):
                     inputs = {k: v.to("cuda") for k, v in inputs.items()}
-                with torch_mod.no_grad():
+                inference_ctx = getattr(torch_mod, "inference_mode", torch_mod.no_grad)
+                with inference_ctx():
                     out = self._model(**inputs)
                     logits = getattr(out, "logits", out)
                     if hasattr(logits, "cpu"):
@@ -182,7 +187,8 @@ class NLIDetector(BaseDetector):
                 error=False,
             )
 
-        pairs = [(e.text, claim.text) for e in evidence]
+        evidence_to_use = evidence[:self.max_evidence_chunks] if self.max_evidence_chunks else evidence
+        pairs = [(e.text, claim.text) for e in evidence_to_use]
         probs = self._predict_batch(pairs)
 
         if self._label_mapping is None:

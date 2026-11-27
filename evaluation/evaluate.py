@@ -8,6 +8,7 @@ evaluates on the held-out test split with bootstrap confidence intervals, and ex
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import logging
@@ -271,6 +272,29 @@ def extract_detector_response_scores(
     return scores
 
 
+def is_oom_error(e: Any) -> bool:
+    """Check if an exception, object, or error message represents an out-of-memory condition."""
+    if isinstance(e, MemoryError):
+        return True
+    msg = str(e).lower()
+    oom_phrases = (
+        "memoryerror",
+        "out of memory",
+        "outofmemory",
+        "paging file is too small",
+        "os error 1455",
+        "cuda oom",
+        "ran out of memory",
+        "insufficient memory",
+    )
+    if any(phrase in msg for phrase in oom_phrases):
+        return True
+    cls_name = getattr(e, "__class__", type(e)).__name__.lower()
+    if "outofmemory" in cls_name or "memoryerror" in cls_name:
+        return True
+    return False
+
+
 def is_record_incomplete(record: Dict[str, Any]) -> bool:
     """Determine if an evaluation record is incomplete and should be excluded from metrics.
 
@@ -383,6 +407,12 @@ class EvaluationRunner:
         self.config = load_config(config_path)
         self.config.default_llm_provider = provider
         self.config.retrieval.backend = "numpy"
+
+        # Evaluation runner NLI resource constraints: cap evidence to top 1 chunk, batch_size=1, max_length=256
+        self.config.detectors.nli.batch_size = 1
+        self.config.detectors.nli.max_length = 256
+        self.config.detectors.nli.max_evidence_chunks = 1
+
         if provider == "none":
             self.config.claim_extraction.method = "rule"
             self.config.detectors.llm_judge.enabled = False
@@ -498,6 +528,16 @@ class EvaluationRunner:
                 detectors=self.detectors,
             )
 
+        # Enforce NLI constraints on instantiated detectors if present
+        if hasattr(self, "detectors") and "nli" in self.detectors:
+            self.detectors["nli"].batch_size = 1
+            self.detectors["nli"].max_length = 256
+            self.detectors["nli"].max_evidence_chunks = 1
+        elif self.pipeline is not None and hasattr(self.pipeline, "detectors") and "nli" in self.pipeline.detectors:
+            self.pipeline.detectors["nli"].batch_size = 1
+            self.pipeline.detectors["nli"].max_length = 256
+            self.pipeline.detectors["nli"].max_evidence_chunks = 1
+
     def _load_cached_outputs(self) -> Dict[str, Dict[str, Any]]:
         cached: Dict[str, Dict[str, Any]] = {}
         if not self.outputs_path.exists():
@@ -561,6 +601,7 @@ class EvaluationRunner:
         """Run detector pipeline on all examples with per-claim caching and resume support."""
         cached_records = self._load_cached_outputs() if self.resume else {}
         records: List[Dict[str, Any]] = []
+        consecutive_oom_count = 0
 
         # Requirement 3: Shuffle dev+test with the seed so a budget stop leaves both splits populated
         rng = random.Random(self.seed)
@@ -606,6 +647,28 @@ class EvaluationRunner:
                     error_msg = str(e)
                     logger.error("Error evaluating example '%s': %s", example.id, e)
 
+                # Check if this example had an out-of-memory error from a detector or pipeline
+                example_had_oom = False
+                if error_msg is not None and is_oom_error(error_msg):
+                    example_had_oom = True
+                elif report is not None:
+                    for cv in report.claims:
+                        for det_res in cv.detector_results.values():
+                            if getattr(det_res, "error", False):
+                                expl = getattr(det_res, "explanation", "")
+                                if is_oom_error(expl):
+                                    example_had_oom = True
+                                    break
+                        if example_had_oom:
+                            break
+
+                if example_had_oom:
+                    consecutive_oom_count += 1
+                    if consecutive_oom_count > 3:
+                        raise RuntimeError("repeated memory failure: free RAM or increase the paging file")
+                else:
+                    consecutive_oom_count = 0
+
                 elapsed = time.time() - t0
                 calls_used = self.counting_llm.total_calls - calls_before
 
@@ -627,13 +690,16 @@ class EvaluationRunner:
                     is_incomplete = True
                 else:
                     meta = report.metadata or {}
-                    if meta.get("extraction_fallback") or meta.get("any_detector_error") or meta.get("context_zero_evidence"):
-                        is_incomplete = True
+                    has_det_err = meta.get("any_detector_error", False)
                     for cv in report.claims:
                         for det_res in cv.detector_results.values():
                             if getattr(det_res, "error", False):
-                                is_incomplete = True
+                                has_det_err = True
                                 break
+                    # Mark any record with a detector error as incomplete
+                    if has_det_err or meta.get("extraction_fallback") or meta.get("context_zero_evidence"):
+                        is_incomplete = True
+
                     # Any example where context was provided but every claim got zero evidence must be marked incomplete
                     has_context = bool(example.context and str(example.context).strip())
                     if has_context and report.claims and all(len(cv.evidence) == 0 for cv in report.claims):
@@ -663,6 +729,10 @@ class EvaluationRunner:
                 f_out.flush()
                 records.append(record)
 
+                # Free memory between examples
+                gc.collect()
+
+        gc.collect()
         return records
 
     def select_detector_aggregations(

@@ -203,6 +203,105 @@ def test_nli_model_loaded_once_and_reused_across_examples(monkeypatch):
         NLIDetector.clear_cache()
 
 
+def test_nli_evidence_capping_and_max_length():
+    """Verify max_evidence_chunks caps evidence and max_length is passed to tokenizer."""
+    recorded_pairs = []
+
+    def mock_predict(pairs):
+        nonlocal recorded_pairs
+        recorded_pairs = list(pairs)
+        return np.array([[0.1, 0.1, 0.8]])
+
+    detector = NLIDetector(
+        predict_fn=mock_predict,
+        max_evidence_chunks=1,
+    )
+    claim = make_claim("Hypothesis")
+    evidences = [
+        Evidence(text="Chunk 1", source="s1"),
+        Evidence(text="Chunk 2", source="s2"),
+        Evidence(text="Chunk 3", source="s3"),
+    ]
+    res = detector.detect(claim, evidences)
+    assert len(recorded_pairs) == 1
+    assert recorded_pairs[0][0] == "Chunk 1"
+    assert res.verdict == ClaimVerdict.SUPPORTED
+
+    recorded_kwargs = {}
+
+    class FakeTokenizer:
+        def __call__(self, premises, hypotheses, **kwargs):
+            nonlocal recorded_kwargs
+            recorded_kwargs = kwargs
+            return {
+                "input_ids": [[1, 2, 3]],
+                "attention_mask": [[1, 1, 1]],
+            }
+
+    class FakeModel:
+        def __call__(self, **inputs):
+            class Output:
+                logits = np.array([[-2.0, -2.0, 2.0]])
+
+            return Output()
+
+    det_len = NLIDetector(
+        tokenizer=FakeTokenizer(),
+        max_length=256,
+        max_evidence_chunks=1,
+    )
+    det_len._model = FakeModel()
+    det_len._label_mapping = {"contradiction": 0, "neutral": 1, "entailment": 2}
+    res_len = det_len.detect(claim, evidences)
+    assert recorded_kwargs.get("max_length") == 256
+    assert recorded_kwargs.get("truncation") == "only_first"
+    assert res_len.verdict == ClaimVerdict.SUPPORTED
+
+
+def test_nli_inference_mode_used(monkeypatch):
+    """Verify torch.inference_mode is entered during _predict_batch."""
+    from unittest.mock import MagicMock
+    import sys
+
+    class FakeTokenizer:
+        def __call__(self, premises, hypotheses, **kwargs):
+            return {
+                "input_ids": [[1, 2, 3]],
+                "attention_mask": [[1, 1, 1]],
+            }
+
+    class FakeModel:
+        def __call__(self, **inputs):
+            class Output:
+                logits = np.array([[-2.0, -2.0, 2.0]])
+
+            return Output()
+
+    mock_torch = MagicMock()
+    entered = False
+
+    class MockInferenceContext:
+        def __enter__(self):
+            nonlocal entered
+            entered = True
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+    mock_torch.inference_mode.return_value = MockInferenceContext()
+    mock_torch.softmax = lambda logits, dim: logits
+    mock_torch.cuda.is_available.return_value = False
+
+    monkeypatch.setitem(sys.modules, "torch", mock_torch)
+
+    det = NLIDetector(tokenizer=FakeTokenizer(), max_length=256)
+    det._model = FakeModel()
+    det._label_mapping = {"contradiction": 0, "neutral": 1, "entailment": 2}
+    det._predict_batch([("premise", "hypothesis")])
+    assert entered is True
+
+
 @pytest.mark.slow
 def test_real_deberta_nli_cross_encoder():
     """Slow integration test with the real cross-encoder/nli-deberta-v3-small model."""

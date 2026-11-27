@@ -42,7 +42,9 @@ def build_detectors(
         nli_instance = NLIDetector(
             model_name=nli_cfg.model_name,
             device=nli_cfg.device,
-            batch_size=nli_cfg.batch_size,
+            batch_size=getattr(nli_cfg, "batch_size", 16),
+            max_length=getattr(nli_cfg, "max_length", 512),
+            max_evidence_chunks=getattr(nli_cfg, "max_evidence_chunks", None),
             thresholds=nli_cfg.thresholds,
             enabled=nli_cfg.enabled,
             judge_without_evidence=nli_cfg.judge_without_evidence,
@@ -54,7 +56,9 @@ def build_detectors(
         nli_instance = NLIDetector(
             model_name=nli_cfg.model_name,
             device=nli_cfg.device,
-            batch_size=nli_cfg.batch_size,
+            batch_size=getattr(nli_cfg, "batch_size", 16),
+            max_length=getattr(nli_cfg, "max_length", 512),
+            max_evidence_chunks=getattr(nli_cfg, "max_evidence_chunks", None),
             thresholds=nli_cfg.thresholds,
             enabled=True,
             judge_without_evidence=nli_cfg.judge_without_evidence,

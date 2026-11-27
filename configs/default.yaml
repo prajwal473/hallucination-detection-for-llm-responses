@@ -35,6 +35,8 @@ detectors:
     model_name: "cross-encoder/nli-deberta-v3-small"
     device: "cpu"                  # "cpu" or "cuda"
     batch_size: 16
+    max_length: 512
+    max_evidence_chunks: null
     judge_without_evidence: false  # Return Unverifiable without running model if evidence is empty
     thresholds:
       entailment: 0.60             # Probability >= 0.60 -> Supported

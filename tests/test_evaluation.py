@@ -1684,6 +1684,156 @@ def test_context_provided_zero_evidence_marked_incomplete_and_excluded_from_metr
         assert inc_rec["id"] not in cached
 
 
+def test_evaluation_runner_configures_nli_memory_constraints(tmp_path):
+    """Verify runner sets batch_size=1, max_length=256, and max_evidence_chunks=1 for NLI."""
+    from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+
+    runner = EvaluationRunner(
+        dataset="wikibio_gpt3",
+        max_examples=2,
+        seed=42,
+        provider="mock",
+        out_dir=str(tmp_path),
+        use_fixtures=True,
+        embedder=DeterministicOfflineEmbedder(),
+        nli_predict_fn=default_offline_nli_predict,
+    )
+    assert runner.config.detectors.nli.batch_size == 1
+    assert runner.config.detectors.nli.max_length == 256
+    assert runner.config.detectors.nli.max_evidence_chunks == 1
+    assert runner.detectors["nli"].batch_size == 1
+    assert runner.detectors["nli"].max_length == 256
+    assert runner.detectors["nli"].max_evidence_chunks == 1
+
+
+def test_repeated_oom_stops_run_after_more_than_three_consecutive_examples(tmp_path):
+    """Verify runner tolerates up to 3 consecutive OOMs, but stops on the 4th consecutive OOM."""
+    from unittest.mock import patch
+    from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+    from src.pipeline import HallucinationDetector
+
+    # Case A: exactly 3 consecutive OOMs followed by a success -> run completes without error
+    call_idx_a = 0
+
+    def patched_run_3_oom(self, *args, **kwargs):
+        nonlocal call_idx_a
+        call_idx_a += 1
+        if call_idx_a <= 3:
+            raise MemoryError("out of memory while allocating tensor")
+        return HallucinationDetector.run(self, *args, **kwargs)
+
+    out_a = tmp_path / "oom_3"
+    with patch.object(HallucinationDetector, "run", patched_run_3_oom):
+        runner_a = EvaluationRunner(
+            dataset="wikibio_gpt3",
+            max_examples=4,
+            seed=42,
+            provider="mock",
+            out_dir=str(out_a),
+            use_fixtures=True,
+            embedder=DeterministicOfflineEmbedder(),
+            nli_predict_fn=default_offline_nli_predict,
+        )
+        res_a = runner_a.execute()
+        assert res_a is not None
+
+    # Case B: 4 consecutive OOMs (> 3 in a row) -> raises exact message
+    call_idx_b = 0
+
+    def patched_run_4_oom(self, *args, **kwargs):
+        nonlocal call_idx_b
+        call_idx_b += 1
+        raise MemoryError("paging file is too small")
+
+    out_b = tmp_path / "oom_4"
+    with patch.object(HallucinationDetector, "run", patched_run_4_oom):
+        runner_b = EvaluationRunner(
+            dataset="wikibio_gpt3",
+            max_examples=4,
+            seed=42,
+            provider="mock",
+            out_dir=str(out_b),
+            use_fixtures=True,
+            embedder=DeterministicOfflineEmbedder(),
+            nli_predict_fn=default_offline_nli_predict,
+        )
+        with pytest.raises(RuntimeError, match="repeated memory failure: free RAM or increase the paging file"):
+            runner_b.execute()
+
+
+def test_record_with_detector_error_marked_incomplete(tmp_path):
+    """Verify any record with a detector error is marked status 'incomplete'."""
+    from unittest.mock import patch
+    from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+    from src.pipeline import HallucinationDetector
+
+    original_run = HallucinationDetector.run
+    call_idx = 0
+
+    def patched_run(self, *args, **kwargs):
+        nonlocal call_idx
+        report = original_run(self, *args, **kwargs)
+        if call_idx == 0:
+            for cv in report.claims:
+                if "nli" in cv.detector_results:
+                    cv.detector_results["nli"].error = True
+                    cv.detector_results["nli"].explanation = "Detector error: simulated crash"
+        call_idx += 1
+        return report
+
+    out_dir = tmp_path / "det_err"
+    with patch.object(HallucinationDetector, "run", patched_run):
+        runner = EvaluationRunner(
+            dataset="wikibio_gpt3",
+            max_examples=2,
+            seed=42,
+            provider="mock",
+            out_dir=str(out_dir),
+            use_fixtures=True,
+            embedder=DeterministicOfflineEmbedder(),
+            nli_predict_fn=default_offline_nli_predict,
+        )
+        res = runner.execute()
+
+    with open(runner.outputs_path, "r", encoding="utf-8") as f:
+        records = [json.loads(line) for line in f if line.strip()]
+
+    assert records[0]["status"] == "incomplete"
+    assert res["incomplete_examples_count"] >= 1
+
+
+def test_gc_collect_called_between_examples(tmp_path):
+    """Verify gc.collect is invoked to free memory between examples."""
+    from unittest.mock import patch
+    import gc
+    from evaluation.offline import DeterministicOfflineEmbedder, default_offline_nli_predict
+
+    gc_calls = 0
+    orig_collect = gc.collect
+
+    def counting_collect(*args, **kwargs):
+        nonlocal gc_calls
+        gc_calls += 1
+        return orig_collect(*args, **kwargs)
+
+    with patch("gc.collect", side_effect=counting_collect):
+        runner = EvaluationRunner(
+            dataset="wikibio_gpt3",
+            max_examples=2,
+            seed=42,
+            provider="mock",
+            out_dir=str(tmp_path),
+            use_fixtures=True,
+            embedder=DeterministicOfflineEmbedder(),
+            nli_predict_fn=default_offline_nli_predict,
+        )
+        runner.execute()
+
+    # At least 2 calls (1 per example) plus runner cleanup
+    assert gc_calls >= 2
+
+
+
 
 
 

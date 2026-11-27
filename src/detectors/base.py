@@ -66,7 +66,7 @@ class BaseDetector(ABC):
                 verdict=ClaimVerdict.UNVERIFIABLE,
                 confidence=0.0,
                 raw_scores={},
-                explanation=f"Detector error during execution: {str(e)}",
+                explanation=f"Detector error during execution: {type(e).__name__}: {str(e)}",
                 error=True,
             )
 

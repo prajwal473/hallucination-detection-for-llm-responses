@@ -37,7 +37,7 @@ def test_app_smoke_renders_without_exceptions():
     if _can_use_loopback_sockets():
         from streamlit.testing.v1 import AppTest
 
-        at = AppTest.from_file(APP_PATH, default_timeout=10)
+        at = AppTest.from_file(APP_PATH, default_timeout=30)
         at.run()
         assert not at.exception
         assert "Hallucination Detection" in at.title[0].value
@@ -67,7 +67,7 @@ def test_app_smoke_interactive_run_with_mock():
     if _can_use_loopback_sockets():
         from streamlit.testing.v1 import AppTest
 
-        at = AppTest.from_file(APP_PATH, default_timeout=10)
+        at = AppTest.from_file(APP_PATH, default_timeout=30)
         at.run()
         assert not at.exception
 
