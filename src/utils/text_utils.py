@@ -6,6 +6,52 @@ import difflib
 import re
 from typing import List, Optional, Tuple
 
+EMOJI_PATTERN = re.compile(
+    r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0e\ufe0f\u200d\u2300-\u23ff\u2b50\u2b55\u2934\u2935\u25aa\u25ab\u25b6\u25c0\u25fb-\u25fe]"
+)
+BULLET_PREFIX_PATTERN = re.compile(
+    r"^[\s\u2022\u2023\u25E6\u2043\u2219\*\-\+\·\▪\▫\–\—\>]+|^\s*(?:\d+[\.\)]|\([0-9]+\))\s*"
+)
+
+
+def strip_emojis_and_bullets(text: str) -> str:
+    """Strip emojis, bullet characters, and leading list numbers from text."""
+    if not text:
+        return ""
+    prev = None
+    t = text
+    while t != prev:
+        prev = t
+        t = EMOJI_PATTERN.sub("", t)
+        t = BULLET_PREFIX_PATTERN.sub("", t)
+        t = t.strip()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def is_heading(text: str) -> bool:
+    """Determine if a text line/segment represents a heading or label rather than a claim."""
+    if not text or not text.strip():
+        return True
+    clean = strip_emojis_and_bullets(text).strip()
+    clean = re.sub(r"^#{1,6}\s*", "", clean).strip()
+    clean = re.sub(r"^\*+|\*+$", "", clean).strip()
+    clean = re.sub(r"^_+|_+$", "", clean).strip()
+
+    if not clean:
+        return True
+
+    words = clean.split()
+    # E.g. "Key dates:", "Summary:", "Overview:", "Important Notes:"
+    if clean.endswith(":") and len(words) <= 6:
+        return True
+
+    # Markdown header without colon e.g. "## Key dates"
+    if re.match(r"^#{1,6}\s+\S+", text.strip()) and len(words) <= 6:
+        return True
+
+    return False
+
+
 
 def find_best_span(
     response: str,

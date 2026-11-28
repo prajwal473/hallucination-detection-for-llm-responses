@@ -253,3 +253,69 @@ def test_mock_extractor_reads_real_response_not_few_shot():
     assert "Marie Curie" not in " ".join(texts2)
 
 
+def test_rule_extractor_mangalyaan_heading_and_bullets():
+    """Verify Mangalyaan response: drops 'Key dates:', strips bullet and emoji, preserves original span."""
+    response = "Key dates:\n• 🚀 India's Mangalyaan (Mars Orbiter Mission) was launched on 5 November 2013 by ISRO."
+    extractor = RuleClaimExtractor()
+    claims = extractor.extract(question="When was Mangalyaan launched?", response=response)
+
+    # 1. Exactly 1 claim (heading 'Key dates:' dropped)
+    assert len(claims) == 1
+    claim = claims[0]
+
+    # 2. Text has bullet and emoji stripped
+    expected_text = "India's Mangalyaan (Mars Orbiter Mission) was launched on 5 November 2013 by ISRO."
+    assert claim.text == expected_text
+
+    # 3. Original span is preserved (covers the bullet and emoji in the original response)
+    sliced = response[claim.start_char : claim.end_char]
+    assert sliced.startswith("• 🚀 ")
+    assert expected_text in sliced
+
+
+def test_rule_extractor_drops_various_headings():
+    """Verify various heading patterns like 'Key dates:', 'Overview:', etc. are dropped."""
+    response = (
+        "Overview:\n"
+        "Mangalyaan was a major milestone.\n"
+        "Key dates:\n"
+        "• Launch date was 5 November 2013.\n"
+        "Summary:\n"
+        "The mission was successful."
+    )
+    extractor = RuleClaimExtractor()
+    claims = extractor.extract("Q", response)
+
+    extracted_texts = [c.text for c in claims]
+    assert len(claims) == 3
+    assert "Overview:" not in extracted_texts
+    assert "Key dates:" not in extracted_texts
+    assert "Summary:" not in extracted_texts
+    assert "Mangalyaan was a major milestone." in extracted_texts
+    assert "Launch date was 5 November 2013." in extracted_texts
+    assert "The mission was successful." in extracted_texts
+
+
+def test_rule_extractor_splits_newlines_and_bullets_with_emojis():
+    """Verify rule extractor splits on newlines and bullet markers, stripping emojis/bullets."""
+    response = (
+        "• 🛰️ Satellite A was deployed in 2021.\n"
+        "- 🚀 Rocket B completed its flight.\n"
+        "1. 🌍 Earth observation began shortly after."
+    )
+    extractor = RuleClaimExtractor()
+    claims = extractor.extract("Q", response)
+
+    assert len(claims) == 3
+    assert claims[0].text == "Satellite A was deployed in 2021."
+    assert claims[1].text == "Rocket B completed its flight."
+    assert claims[2].text == "Earth observation began shortly after."
+
+    for c in claims:
+        # Spans must slice to non-empty text in original response containing bullet/emoji
+        sliced = response[c.start_char : c.end_char]
+        assert len(sliced) > len(c.text)
+        assert c.text in sliced
+
+
+

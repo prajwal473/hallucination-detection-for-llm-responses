@@ -46,6 +46,7 @@ class RetrievalConfig(BaseModel):
     allow_web_fallback: bool = True
     web_max_results: int = Field(default=3, gt=0)
     web_timeout: float = Field(default=10.0, gt=0)
+    relevance_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
 
 
 class NLIThresholds(BaseModel):
@@ -62,6 +63,8 @@ class NLIDetectorConfig(BaseModel):
     max_evidence_chunks: Optional[int] = Field(default=None, gt=0)
     judge_without_evidence: bool = False
     thresholds: NLIThresholds = Field(default_factory=NLIThresholds)
+    relevance_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    web_relevance_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
 
 
 class LLMJudgeConfig(BaseModel):

@@ -91,7 +91,9 @@ def test_nli_max_aggregation_over_multiple_evidence():
     assert result.verdict == ClaimVerdict.SUPPORTED
     assert result.confidence == 0.85
     assert result.raw_scores["p_entailment"] == 0.85
-    assert result.raw_scores["p_contradiction"] == 0.20
+    assert result.raw_scores["p_contradiction"] == 0.05
+    assert result.raw_scores["deciding_snippet_index"] == 1
+    assert "snippet 1" in result.explanation
 
 
 def test_nli_truncation_parameters_with_fake_tokenizer():
@@ -300,6 +302,121 @@ def test_nli_inference_mode_used(monkeypatch):
     det._label_mapping = {"contradiction": 0, "neutral": 1, "entailment": 2}
     det._predict_batch([("premise", "hypothesis")])
     assert entered is True
+
+
+def test_mangalyaan_nli_regression_supported():
+    """Regression test: Mangalyaan claim with Mars Orbiter, ISRO, and Emirates snippets.
+
+    Verifies:
+    1. Verdict is Supported (Mars Orbiter Mission entails).
+    2. Does not report max contradiction from the Emirates snippet.
+    3. Both entailment and contradiction in raw_scores come from the same deciding snippet.
+    4. Deciding snippet index is 0.
+    """
+    import json
+    from pathlib import Path
+
+    fixture_path = Path(__file__).parent / "fixtures" / "mangalyaan_fixture.json"
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fixture = json.load(f)
+
+    claim = make_claim(fixture["expected_clean_claim"])
+    evidence = [Evidence.model_validate(e) for e in fixture["evidence_snippets"]]
+
+    # Snippet 0 (Mars Orbiter Mission): entails claim [contra, neutral, entail]
+    # Snippet 1 (List of ISRO missions): neutral
+    # Snippet 2 (Emirates Mars Mission): contradicts date/probe
+    def mock_predict(pairs):
+        return np.array([
+            [0.04, 0.08, 0.88],  # Snippet 0: MOM
+            [0.05, 0.75, 0.20],  # Snippet 1: ISRO list
+            [0.85, 0.10, 0.05],  # Snippet 2: Emirates
+        ])
+
+    detector = NLIDetector(
+        id2label={0: "contradiction", 1: "neutral", 2: "entailment"},
+        predict_fn=mock_predict,
+        web_relevance_threshold=0.8,
+    )
+
+    result = detector.detect(claim, evidence)
+    assert result.verdict == ClaimVerdict.SUPPORTED
+    assert result.confidence == 0.88
+    # Probabilities come strictly from Snippet 0
+    assert result.raw_scores["p_entailment"] == 0.88
+    assert result.raw_scores["p_contradiction"] == 0.04
+    assert result.raw_scores["deciding_snippet_index"] == 0
+    assert "snippet 0" in result.explanation
+
+
+def test_nli_contradicted_only_when_best_ranked_contradicts():
+    """Verify claim is Contradicted only if best-ranked relevant snippet contradicts."""
+    claim = make_claim("Mangalyaan was launched on 5 November 2013.")
+
+    # Case A: Snippet 0 is neutral, Snippet 1 contradicts -> Inconclusive / UNVERIFIABLE
+    detector_a = NLIDetector(
+        id2label={0: "contradiction", 1: "neutral", 2: "entailment"},
+        predict_fn=lambda pairs: np.array([
+            [0.10, 0.80, 0.10],  # Best-ranked is neutral
+            [0.85, 0.10, 0.05],  # Lower-ranked contradicts
+        ]),
+    )
+    res_a = detector_a.detect(
+        claim,
+        [
+            Evidence(text="Neutral context", source="wikipedia: 1", score=0.95),
+            Evidence(text="Contradicting context", source="wikipedia: 2", score=0.85),
+        ],
+    )
+    assert res_a.verdict == ClaimVerdict.UNVERIFIABLE
+    assert res_a.raw_scores["p_contradiction"] == 0.10  # From best-ranked snippet
+    assert res_a.raw_scores["deciding_snippet_index"] == 0
+
+    # Case B: Snippet 0 contradicts, no snippet entails -> CONTRADICTED
+    detector_b = NLIDetector(
+        id2label={0: "contradiction", 1: "neutral", 2: "entailment"},
+        predict_fn=lambda pairs: np.array([
+            [0.85, 0.10, 0.05],  # Best-ranked contradicts
+            [0.10, 0.80, 0.10],  # Lower-ranked neutral
+        ]),
+    )
+    res_b = detector_b.detect(
+        claim,
+        [
+            Evidence(text="Contradicting context", source="wikipedia: 1", score=0.95),
+            Evidence(text="Neutral context", source="wikipedia: 2", score=0.85),
+        ],
+    )
+    assert res_b.verdict == ClaimVerdict.CONTRADICTED
+    assert res_b.confidence == 0.85
+    assert res_b.raw_scores["p_contradiction"] == 0.85
+    assert res_b.raw_scores["deciding_snippet_index"] == 0
+    assert "snippet 0" in res_b.explanation
+
+
+def test_nli_ignores_snippets_below_relevance_threshold():
+    """Verify NLI ignores snippets below the relevance threshold."""
+    claim = make_claim("Mangalyaan launch date.")
+
+    call_count = 0
+
+    def mock_predict(pairs):
+        nonlocal call_count
+        call_count += 1
+        return np.array([[0.05, 0.10, 0.85]])
+
+    # Snippet with score 0.70 < web threshold 0.80
+    detector = NLIDetector(
+        id2label={0: "contradiction", 1: "neutral", 2: "entailment"},
+        predict_fn=mock_predict,
+        web_relevance_threshold=0.8,
+    )
+    evidence = [Evidence(text="Some text", source="wikipedia: test", score=0.70)]
+    result = detector.detect(claim, evidence)
+
+    assert result.verdict == ClaimVerdict.UNVERIFIABLE
+    assert "No evidence met the retrieval relevance threshold." in result.explanation
+    assert call_count == 0  # Does not even call model if all snippets filtered
 
 
 @pytest.mark.slow

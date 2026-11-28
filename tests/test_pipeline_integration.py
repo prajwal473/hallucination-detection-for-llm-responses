@@ -358,3 +358,86 @@ def test_pipeline_multi_claim_parallel_workers_4():
     assert all(c.final_verdict == ClaimVerdict.SUPPORTED for c in report.claims)
     assert len(report.supported_spans) > 0
 
+
+def test_mangalyaan_pipeline_end_to_end():
+    """End-to-end regression test for the Mangalyaan case.
+
+    Verifies:
+    1. Rule extractor drops 'Key dates:' heading, strips bullet & emoji, and keeps original spans.
+    2. Web retriever builds query from cleaned claim.
+    3. NLI detector correctly yields Supported without poison from Emirates snippet.
+    4. Span attribution highlights the original bullet line.
+    """
+    from pathlib import Path
+    from src.claim_extraction.rule_extractor import RuleClaimExtractor
+    from src.retrieval.web_retriever import WebRetriever
+
+    fixture_path = Path(__file__).parent / "fixtures" / "mangalyaan_fixture.json"
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fixture = json.load(f)
+
+    config = AppConfig()
+    config.default_llm_provider = "none"
+    config.detectors.nli.enabled = True
+    config.detectors.llm_judge.enabled = False
+    config.detectors.self_consistency.enabled = False
+
+    def mock_predict(pairs):
+        # Pairs passed to NLI: Snippet 0 (MOM), Snippet 1 (ISRO list)
+        # Note: Snippet 2 (Emirates) is filtered out if score < 0.8, or if evaluated gives con=0.85
+        results = []
+        for premise, hypothesis in pairs:
+            if "Mars Orbiter Mission" in premise:
+                results.append([0.04, 0.08, 0.88])  # entailment = 0.88
+            elif "List of ISRO" in premise:
+                results.append([0.05, 0.75, 0.20])  # neutral
+            else:
+                results.append([0.85, 0.10, 0.05])  # contradiction
+        return np.array(results)
+
+    nli_detector = NLIDetector(
+        id2label={0: "contradiction", 1: "neutral", 2: "entailment"},
+        predict_fn=mock_predict,
+        web_relevance_threshold=0.8,
+    )
+
+    def custom_search(query: str, limit: int):
+        return [
+            {
+                "text": s["text"],
+                "source": s["source"],
+                "score": s["score"],
+            }
+            for s in fixture["evidence_snippets"]
+        ]
+
+    pipeline = HallucinationDetector(
+        config=config,
+        extractor=RuleClaimExtractor(),
+        retriever_factory=lambda config=None, context=None, **kwargs: WebRetriever(
+            custom_search_fn=custom_search,
+            relevance_threshold=0.8,
+        ),
+        detectors={"nli": nli_detector},
+    )
+
+    report = pipeline.run(
+        question=fixture["question"],
+        response=fixture["response"],
+    )
+
+    assert report.total_claims == 1
+    cv = report.claims[0]
+    assert cv.claim.text == fixture["expected_clean_claim"]
+    assert cv.final_verdict == ClaimVerdict.SUPPORTED
+    assert cv.hallucination_score <= 0.35
+
+    # Span attribution covers the bullet line in the response
+    assert len(report.supported_spans) == 1
+    span_start, span_end = report.supported_spans[0]
+    assert span_start == cv.claim.start_char
+    assert span_end == cv.claim.end_char
+    sliced = fixture["response"][span_start:span_end]
+    assert sliced.startswith("• 🚀 ")
+
+

@@ -12,6 +12,7 @@ import requests
 from src.models import Claim, Evidence
 from src.retrieval.base import BaseRetriever
 from src.utils.rate_limiter import with_retry
+from src.utils.text_utils import strip_emojis_and_bullets
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +41,14 @@ class WebRetriever(BaseRetriever):
         cache_dir: Optional[str] = ".cache/web_retrieval",
         custom_search_fn: Optional[Callable[[str, int], List[Dict[str, str]]]] = None,
         http_session: Optional[Any] = None,
+        relevance_threshold: float = 0.8,
     ) -> None:
         super().__init__(top_k=top_k)
         self.timeout = timeout
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.custom_search_fn = custom_search_fn
         self.http_session = http_session or requests.Session()
+        self.relevance_threshold = relevance_threshold
         self._memory_cache: Dict[str, List[Evidence]] = {}
 
         if self.cache_dir:
@@ -175,7 +178,9 @@ class WebRetriever(BaseRetriever):
 
     def retrieve(self, claim: Claim, question: str = "") -> List[Evidence]:
         """Retrieve evidence for a claim with Wikipedia -> DuckDuckGo fallback and caching."""
-        query = f"{claim.text}".strip()
+        # Build query from cleaned claim text
+        clean_text = strip_emojis_and_bullets(claim.text).strip()
+        query = clean_text or claim.text.strip()
         if not query:
             return []
 
@@ -183,11 +188,18 @@ class WebRetriever(BaseRetriever):
 
         # 1. In-memory cache check
         if cache_key in self._memory_cache:
-            return self._memory_cache[cache_key]
+            cached_mem = self._memory_cache[cache_key]
+            best_score = max((e.score for e in cached_mem), default=0.0)
+            if best_score < self.relevance_threshold:
+                return []
+            return cached_mem
 
         # 2. Disk cache check
         cached_disk = self._read_disk_cache(cache_key)
         if cached_disk:
+            best_score = max((e.score for e in cached_disk), default=0.0)
+            if best_score < self.relevance_threshold:
+                return []
             self._memory_cache[cache_key] = cached_disk
             return cached_disk
 
@@ -224,6 +236,18 @@ class WebRetriever(BaseRetriever):
                 except Exception as ddg_err:
                     logger.warning("DuckDuckGo search failed: %s", ddg_err)
                     evidence = []
+
+        # Abstain (zero evidence) when the best snippet is below the relevance threshold
+        if evidence:
+            best_score = max((e.score for e in evidence), default=0.0)
+            if best_score < self.relevance_threshold:
+                logger.info(
+                    "Best evidence snippet score (%.2f) below relevance threshold (%.2f) for query '%s'. Abstaining.",
+                    best_score,
+                    self.relevance_threshold,
+                    query,
+                )
+                return []
 
         # Only cache non-empty, successful results
         if evidence:

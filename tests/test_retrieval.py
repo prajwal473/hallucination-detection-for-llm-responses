@@ -320,3 +320,66 @@ def test_sentence_transformers_embedder_caches_model_across_instances():
 
     SentenceTransformersEmbedder.clear_cache()
 
+
+def test_web_retriever_builds_query_from_cleaned_claim(tmp_path):
+    """Verify WebRetriever strips emojis and bullets when constructing search query."""
+    received_query = None
+
+    def fake_search(query: str, limit: int):
+        nonlocal received_query
+        received_query = query
+        return [{"text": "Sample text", "source": "test", "score": 0.9}]
+
+    retriever = WebRetriever(
+        custom_search_fn=fake_search,
+        cache_dir=str(tmp_path / "web_cache"),
+        relevance_threshold=0.8,
+    )
+    claim = Claim(
+        claim_id="c0",
+        text="• 🚀 India's Mangalyaan was launched on 5 November 2013.",
+        start_char=0,
+        end_char=55,
+    )
+    evidence = retriever.retrieve(claim)
+
+    assert received_query == "India's Mangalyaan was launched on 5 November 2013."
+    assert len(evidence) == 1
+    assert evidence[0].text == "Sample text"
+
+
+def test_web_retriever_abstains_when_best_snippet_below_threshold(tmp_path):
+    """Verify WebRetriever returns zero evidence (abstains) if best snippet score < relevance_threshold."""
+    # Case A: Best snippet is 0.75 < 0.80 -> abstains
+    def low_score_search(query: str, limit: int):
+        return [
+            {"text": "Low score snippet 1", "source": "test1", "score": 0.75},
+            {"text": "Low score snippet 2", "source": "test2", "score": 0.60},
+        ]
+
+    retriever_low = WebRetriever(
+        custom_search_fn=low_score_search,
+        cache_dir=str(tmp_path / "web_cache_low"),
+        relevance_threshold=0.8,
+    )
+    claim = Claim(claim_id="c0", text="Mangalyaan launch date", start_char=0, end_char=22)
+    ev_low = retriever_low.retrieve(claim)
+    assert ev_low == []
+
+    # Case B: Best snippet is 0.85 >= 0.80 -> returns evidence
+    def high_score_search(query: str, limit: int):
+        return [
+            {"text": "High score snippet", "source": "test1", "score": 0.85},
+            {"text": "Lower score snippet", "source": "test2", "score": 0.70},
+        ]
+
+    retriever_high = WebRetriever(
+        custom_search_fn=high_score_search,
+        cache_dir=str(tmp_path / "web_cache_high"),
+        relevance_threshold=0.8,
+    )
+    ev_high = retriever_high.retrieve(claim)
+    assert len(ev_high) == 2
+    assert ev_high[0].score == 0.85
+
+

@@ -49,6 +49,8 @@ def build_detectors(
             enabled=nli_cfg.enabled,
             judge_without_evidence=nli_cfg.judge_without_evidence,
             predict_fn=nli_predict_fn,
+            relevance_threshold=getattr(nli_cfg, "relevance_threshold", None),
+            web_relevance_threshold=getattr(nli_cfg, "web_relevance_threshold", 0.8),
         )
         detectors["nli"] = nli_instance
     elif config.detectors.self_consistency.enabled and sample_scorer is None:
@@ -63,6 +65,8 @@ def build_detectors(
             enabled=True,
             judge_without_evidence=nli_cfg.judge_without_evidence,
             predict_fn=nli_predict_fn,
+            relevance_threshold=getattr(nli_cfg, "relevance_threshold", None),
+            web_relevance_threshold=getattr(nli_cfg, "web_relevance_threshold", 0.8),
         )
 
     # 2. LLM-as-a-Judge Detector

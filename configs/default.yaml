@@ -28,6 +28,7 @@ retrieval:
   allow_web_fallback: true         # Search Wikipedia / Web if no context is provided
   web_max_results: 3
   web_timeout: 10.0                # Web search timeout in seconds
+  relevance_threshold: 0.8         # Abstain if best snippet score < threshold
 
 detectors:
   nli:
@@ -38,6 +39,8 @@ detectors:
     max_length: 512
     max_evidence_chunks: null
     judge_without_evidence: false  # Return Unverifiable without running model if evidence is empty
+    relevance_threshold: null      # Ignore snippets below this score (null uses web_relevance_threshold for web)
+    web_relevance_threshold: 0.8   # Relevance cutoff for web retrieval snippets
     thresholds:
       entailment: 0.60             # Probability >= 0.60 -> Supported
       contradiction: 0.50          # Probability >= 0.50 -> Contradicted

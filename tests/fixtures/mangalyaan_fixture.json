@@ -1,0 +1,27 @@
+{
+  "id": "mangalyaan_regression",
+  "question": "When was India's Mangalyaan launched and by whom?",
+  "response": "Key dates:\n• 🚀 India's Mangalyaan (Mars Orbiter Mission) was launched on 5 November 2013 by ISRO.",
+  "expected_clean_claim": "India's Mangalyaan (Mars Orbiter Mission) was launched on 5 November 2013 by ISRO.",
+  "expected_verdict": "Supported",
+  "evidence_snippets": [
+    {
+      "title": "Mars Orbiter Mission",
+      "text": "The Mars Orbiter Mission (MOM), informally known as Mangalyaan, was launched into Earth orbit on 5 November 2013 by the Indian Space Research Organisation (ISRO).",
+      "source": "wikipedia: Mars Orbiter Mission",
+      "score": 0.95
+    },
+    {
+      "title": "List of ISRO missions",
+      "text": "List of ISRO missions: The Indian Space Research Organisation (ISRO) has launched numerous scientific and earth observation spacecraft since its founding.",
+      "source": "wikipedia: List of ISRO missions",
+      "score": 0.85
+    },
+    {
+      "title": "Emirates Mars Mission",
+      "text": "Emirates Mars Mission: Hope probe launched on 20 July 2020 by the United Arab Emirates Space Agency to study the Martian atmosphere.",
+      "source": "wikipedia: Emirates Mars Mission",
+      "score": 0.70
+    }
+  ]
+}
