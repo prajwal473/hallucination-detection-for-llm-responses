@@ -1,0 +1,11 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.2.0
+transformers>=4.40.0
+sentence-transformers>=2.7.0
+streamlit>=1.35.0
+pydantic>=2.7.0
+pyyaml>=6.0.1
+numpy>=1.26.0
+scikit-learn>=1.4.0
+requests>=2.31.0
+ddgs>=9.16.0

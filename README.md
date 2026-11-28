@@ -1,3 +1,15 @@
+---
+title: Hallucination Detection for LLMs
+emoji: 🔍
+colorFrom: blue
+colorTo: indigo
+sdk: streamlit
+sdk_version: 1.35.0
+app_file: app.py
+pinned: false
+license: mit
+---
+
 # Hallucination Detection for LLM Responses
 
 An end-to-end, modular production system that evaluates the factual veracity of LLM-generated responses. The system extracts atomic claims, retrieves evidence from provided context documents or live web sources, evaluates claims using multiple orthogonal verification detectors, and aggregates scores with character-level span attribution.
@@ -312,6 +324,69 @@ python -m pytest -m slow -v
 ### FAISS Backend & Windows CRT Workaround Note
 - **Retrieval Backend Configuration**: The pipeline supports both `"faiss"` and `"numpy"` vector indexing backends in `configs/default.yaml` (`retrieval.backend: "faiss"|"numpy"`). The benchmark evaluation runner defaults to `"numpy"` for reproducible stability across environments.
 - **Conftest FAISS Workaround (Unexplained and Unverified)**: In `tests/conftest.py`, an early `import faiss` is performed at test session initialization on Windows platforms. Without this early import, executing subprocesses prior to importing FAISS in Python 3.14 on Windows intermittently triggers a low-level C Runtime handle error (`Windows fatal exception: code 0xc0000008` / `STATUS_INVALID_HANDLE`). While this workaround prevents process crashes during the test suite, its root cause remains unexplained and unverified with respect to upstream SWIG/faiss-cpu bindings.
+
+---
+
+## 🌐 Deployment (Hugging Face Spaces & Streamlit Cloud)
+
+The interactive web application (`app.py`) is designed for zero-configuration, out-of-the-box deployment on cloud hosting platforms such as **Hugging Face Spaces** and **Streamlit Community Cloud**.
+
+### 1. Minimal Deployment Dependencies (Python 3.11)
+The deployment environment uses a minimal footprint without requiring C++ compilers, CUDA drivers, or FAISS binary wheels:
+- **PyTorch CPU**: Uses `--extra-index-url https://download.pytorch.org/whl/cpu` for lightweight CPU-only inference.
+- **Pure NumPy Vector Similarity**: Document context retrieval automatically runs using pure NumPy embeddings search (`retrieval.backend: "numpy"`), bypassing FAISS completely.
+- **Deterministic Rule Extraction**: In default mode, atomic claims are decomposed with regex sentence boundary heuristics without invoking expensive LLM extraction calls.
+- **Core Dependencies**: `torch`, `transformers`, `sentence-transformers`, `streamlit`, `pydantic`, `pyyaml`, `numpy`, `scikit-learn`, `requests`, `ddgs`.
+
+The minimal requirements are specified in `requirements.txt` and `requirements-deploy.txt`.
+
+### 2. Default Zero-Key Mode (`provider: "none"`)
+On public hosting platforms, visitors typically do not provide cloud API keys. The app defaults to:
+- **Default LLM Provider**: `"none"` (NLI-only cross-encoder mode).
+- **Active Detector**: DeBERTa-v3 cross-encoder (`cross-encoder/nli-deberta-v3-small`) running locally on CPU.
+- **Key-Dependent Providers Hidden**: Cloud providers requiring API keys (`openai`, `anthropic`, `gemini`) are automatically hidden from the provider dropdown unless their respective environment variables are set in the host settings.
+- **Mock Provider**: The `"mock"` provider remains available for testing and instant simulation without loading model weights.
+
+### 3. Deploying to Hugging Face Spaces
+
+#### Method A: Native Streamlit Space (Recommended)
+1. Create a new Space on [Hugging Face](https://huggingface.co/new-space).
+2. Select **Streamlit** as the Space SDK and choose **CPU Basic (2 vCPU, 16 GB RAM)** (Free).
+3. Push this repository to your Space. The `README.md` metadata header specifies `sdk: streamlit` and `app_file: app.py`, and Hugging Face will install `requirements.txt` automatically.
+4. *(Optional)* To enable LLM-as-a-Judge and Self-Consistency, add your API keys under **Settings > Variables and secrets**:
+   - `OPENAI_API_KEY`: Enables OpenAI models (e.g. `gpt-4o-mini`).
+   - `ANTHROPIC_API_KEY`: Enables Anthropic Claude models (e.g. `claude-3-5-haiku-20241022`).
+   - `GEMINI_API_KEY`: Enables Google Gemini models (e.g. `gemini-2.5-flash`).
+
+#### Method B: Docker Space
+1. Create a new Space on Hugging Face and select **Docker** as the Space SDK.
+2. Push this repository. Hugging Face builds `Dockerfile` using `python:3.11-slim`, exposes port `7860`, and runs as non-root user `user:1000`.
+
+### 4. Deploying to Streamlit Community Cloud
+1. Fork or push this repository to GitHub.
+2. Sign in to [share.streamlit.io](https://share.streamlit.io/) and click **New app**.
+3. Select your repository, branch (`main`/`master`), and set **Main file path** to `app.py`.
+4. Click **Deploy**. Streamlit Cloud automatically reads `.streamlit/config.toml` and installs `requirements.txt`.
+5. *(Optional)* Add API keys under **App settings > Secrets**:
+   ```toml
+   OPENAI_API_KEY = "sk-..."
+   ANTHROPIC_API_KEY = "sk-ant-..."
+   GEMINI_API_KEY = "AIza..."
+   ```
+
+### 5. Running Containerized Locally (Docker)
+Build and run the container locally with Docker:
+```bash
+# Build the image
+docker build -t hallucination-detector .
+
+# Run in default zero-key NLI-only mode (port 7860)
+docker run -p 7860:7860 hallucination-detector
+
+# Run with an OpenAI API key passed via environment variable
+docker run -p 7860:7860 -e OPENAI_API_KEY="sk-..." hallucination-detector
+```
+Access the application at `http://localhost:7860`.
 
 ---
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import streamlit as st
@@ -60,6 +61,12 @@ def get_cached_pipeline(
     """Build and cache the HallucinationDetector pipeline based on configuration."""
     config = load_config()
     config.default_llm_provider = provider_name
+    if provider_name == "none":
+        config.claim_extraction.method = "rule"
+        enable_judge = False
+        enable_self_consistency = False
+        config.retrieval.backend = "numpy"
+
     config.detectors.nli.enabled = enable_nli
     config.detectors.llm_judge.enabled = enable_judge
     config.detectors.self_consistency.enabled = enable_self_consistency
@@ -136,20 +143,52 @@ def main():
     with st.sidebar:
         st.header("⚙️ Configuration")
 
+        # Dynamically build provider options: default to "none", hide key-dependent providers unless env var is set
+        available_providers = ["none"]
+        if os.getenv("OPENAI_API_KEY"):
+            available_providers.append("openai")
+        if os.getenv("ANTHROPIC_API_KEY"):
+            available_providers.append("anthropic")
+        if os.getenv("GEMINI_API_KEY"):
+            available_providers.append("gemini")
+        available_providers.append("mock")
+        if os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN"):
+            available_providers.append("hf_local")
+
         provider_name = st.selectbox(
             "LLM Provider",
-            options=["mock", "openai", "anthropic", "gemini", "hf_local"],
+            options=available_providers,
             index=0,
             help="Select the LLM provider for claim extraction and verification judging.",
         )
 
+        is_none_provider = (provider_name == "none")
+
         st.subheader("Active Detectors")
-        enable_nli = st.checkbox("NLI Cross-Encoder", value=True, help="DeBERTa-v3 cross-encoder entailment verification.")
-        enable_judge = st.checkbox("LLM-as-a-Judge", value=True, help="Structured LLM evaluation of claim vs. evidence.")
+        enable_nli = st.checkbox(
+            "NLI Cross-Encoder",
+            value=True,
+            help="DeBERTa-v3 cross-encoder entailment verification.",
+        )
+        enable_judge = st.checkbox(
+            "LLM-as-a-Judge",
+            value=False if is_none_provider else True,
+            disabled=is_none_provider,
+            help=(
+                "Structured LLM evaluation of claim vs. evidence (disabled: requires an LLM provider with API key)."
+                if is_none_provider
+                else "Structured LLM evaluation of claim vs. evidence."
+            ),
+        )
         enable_self_consistency = st.checkbox(
             "Self-Consistency",
-            value=True,
-            help="Sample multiple stochastic responses to test consensus (SelfCheckGPT style).",
+            value=False if is_none_provider else True,
+            disabled=is_none_provider,
+            help=(
+                "Sample multiple stochastic responses to test consensus (disabled: requires an LLM provider with API key)."
+                if is_none_provider
+                else "Sample multiple stochastic responses to test consensus (SelfCheckGPT style)."
+            ),
         )
 
         st.subheader("Retrieval Settings")
@@ -177,7 +216,7 @@ def main():
                 help="Claims with hallucination score ≥ cutoff are classified Contradicted.",
             )
 
-    # Mock Provider Notice based on actual instantiated provider class
+    # Provider Notice based on actual instantiated provider class
     try:
         active_provider = get_llm_provider(provider_name, allow_mock_fallback=(provider_name == "mock"))
         is_mock_provider = (
@@ -186,7 +225,12 @@ def main():
         if is_mock_provider:
             st.warning(
                 "⚠️ **MOCK PROVIDER ACTIVE**: Verifications and claim extractions are simulated for demo and unit testing. "
-                "To run real evaluation, select `openai` or `anthropic` and configure your API key in `.env`."
+                "To run real evaluation with LLMs, configure an API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`) in your environment."
+            )
+        elif provider_name == "none":
+            st.info(
+                "ℹ️ **NLI-Only Mode Active (No API Key Required)**: Atomic claims are extracted via rules and verified against evidence using the DeBERTa-v3 cross-encoder. "
+                "To enable LLM-as-a-Judge and Self-Consistency, add an API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`) in environment secrets."
             )
     except ValueError as err:
         st.error(f"⚠️ **Provider Configuration Error**: {err}")

@@ -71,6 +71,9 @@ def test_app_smoke_interactive_run_with_mock():
         at.run()
         assert not at.exception
 
+        if "mock" in at.sidebar.selectbox[0].options:
+            at.sidebar.selectbox[0].select("mock").run()
+
         at.text_area[0].input("When did Apollo 11 land?").run()
         at.text_area[1].input("Apollo 11 landed on the Moon on July 20, 1969.").run()
         at.button[0].click().run()
@@ -112,3 +115,40 @@ def test_app_smoke_interactive_run_with_mock():
         html_markup = app.build_highlighted_html(report)
         assert "background-color: #c8e6c9" in html_markup
         assert "Apollo 11 landed on the moon." in html_markup
+
+
+def test_app_default_provider_is_none_and_keys_hidden(monkeypatch):
+    """Verify that app defaults to provider 'none' and hides key-dependent providers when keys are absent."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    if _can_use_loopback_sockets():
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_file(APP_PATH, default_timeout=30)
+        at.run()
+        assert not at.exception
+
+        options = at.sidebar.selectbox[0].options
+        assert at.sidebar.selectbox[0].value == "none"
+        assert "openai" not in options
+        assert "anthropic" not in options
+        assert "gemini" not in options
+        assert "none" in options
+
+
+def test_app_shows_provider_when_env_key_is_set(monkeypatch):
+    """Verify that setting an API key reveals that provider in the selectbox while keeping 'none' default."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake-key")
+    if _can_use_loopback_sockets():
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_file(APP_PATH, default_timeout=30)
+        at.run()
+        assert not at.exception
+
+        options = at.sidebar.selectbox[0].options
+        assert "openai" in options
+        assert at.sidebar.selectbox[0].value == "none"
+
