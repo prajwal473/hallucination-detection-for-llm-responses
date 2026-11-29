@@ -57,6 +57,7 @@ class BaseClaimExtractor(ABC):
                 Claim(
                     claim_id=f"claim_{len(sanitized)}",
                     text=clean_text,
+                    decontextualized_text=c.decontextualized_text,
                     start_char=start,
                     end_char=end,
                 )

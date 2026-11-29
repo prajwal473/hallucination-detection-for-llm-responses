@@ -244,7 +244,7 @@ def test_web_retriever_ddg_fallback_on_empty_wikipedia(tmp_path):
     )
     # Mock DDG internal search
     retriever._search_duckduckgo = lambda query, limit: [
-        Evidence(text="DDG fallback snippet", source="ddg: fallback", score=0.85)
+        Evidence(text="Obscure entity: DDG fallback snippet", source="ddg: fallback", score=0.85)
     ]
 
     claim = Claim(claim_id="c0", text="Obscure entity", start_char=0, end_char=14)
@@ -379,7 +379,73 @@ def test_web_retriever_abstains_when_best_snippet_below_threshold(tmp_path):
         relevance_threshold=0.8,
     )
     ev_high = retriever_high.retrieve(claim)
-    assert len(ev_high) == 2
+    assert len(ev_high) == 1
     assert ev_high[0].score == 0.85
+
+
+def test_web_retriever_query_includes_main_subject_from_question(tmp_path):
+    """Verify WebRetriever prepends main entity from question if claim is a fragment."""
+    received_queries = []
+
+    def mock_search(query: str, limit: int):
+        received_queries.append(query)
+        return [{"text": "Snippet", "source": "test", "score": 0.9}]
+
+    retriever = WebRetriever(
+        custom_search_fn=mock_search,
+        cache_dir=str(tmp_path / "cache_subj"),
+        relevance_threshold=0.8,
+    )
+
+    claim = Claim(
+        claim_id="c0",
+        text="Launch: 5 November 2013",
+        decontextualized_text="Mangalyaan launch: 5 November 2013",
+        start_char=0,
+        end_char=23,
+    )
+    retriever.retrieve(claim, question="when did the mangalayana happened?")
+
+    assert len(received_queries) == 1
+    # Query must contain the main entity from the question/decontextualized text
+    assert "Mangalyaan" in received_queries[0]
+
+
+def test_content_relevance_drops_irrelevant_snippets_and_abstains():
+    """Verify content-based relevance drops irrelevant snippets (e.g. November 5, Voyager 2)."""
+    retriever = WebRetriever(relevance_threshold=0.8)
+
+    # Claim about Mangalyaan mission ending
+    claim = Claim(
+        claim_id="c4",
+        text="Mission ended: September 2022, after losing communication with the spacecraft.",
+        decontextualized_text="Mangalyaan Mission ended: September 2022, after losing communication with the spacecraft.",
+        start_char=0,
+        end_char=80,
+    )
+
+    # Completely irrelevant snippets from real run (Voyager 2, Voyager 1, Artemis I)
+    irrelevant_snippets = [
+        Evidence(
+            text="Voyager 2: Voyager 2 is a space probe launched by NASA on August 20, 1977, as a part of the Voyager program.",
+            source="wikipedia: Voyager 2",
+            score=1.0,
+        ),
+        Evidence(
+            text="Voyager 1: Voyager 1 is a space probe launched by NASA on September 5, 1977, as part of the Voyager program.",
+            source="wikipedia: Voyager 1",
+            score=1.0,
+        ),
+        Evidence(
+            text="Artemis I: Artemis I (November 16 – December 11, 2022), formerly Exploration Mission-1, was an uncrewed Moon-orbiting mission.",
+            source="wikipedia: Artemis I",
+            score=1.0,
+        ),
+    ]
+
+    filtered = retriever._score_and_filter_evidence(claim, irrelevant_snippets)
+    # Must drop all irrelevant snippets and abstain (zero evidence)
+    assert filtered == []
+
 
 

@@ -68,10 +68,15 @@ class LLMJudgeDetector(BaseDetector):
     ) -> DetectorResult:
         evidence_block = self._format_evidence_block(evidence)
 
+        claim_text = (
+            claim.verification_text.strip()
+            if hasattr(claim, "verification_text") and claim.verification_text
+            else claim.text.strip()
+        )
         prompt = (
             f"[TASK:JUDGE]\n"
             f"Question: {question.strip() if question else 'N/A'}\n"
-            f"Claim to Verify: \"{claim.text.strip()}\"\n\n"
+            f"Claim to Verify: \"{claim_text}\"\n\n"
             f"Provided Evidence:\n{evidence_block}\n\n"
             f"Evaluate whether the Claim is Supported, Contradicted, or Unverifiable based solely on the evidence above."
         )

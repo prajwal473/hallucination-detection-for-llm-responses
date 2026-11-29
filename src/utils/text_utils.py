@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import difflib
+import logging
 import re
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Set, Tuple
+import numpy as np
+
+logger = logging.getLogger(__name__)
 
 EMOJI_PATTERN = re.compile(
     r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0e\ufe0f\u200d\u2300-\u23ff\u2b50\u2b55\u2934\u2935\u25aa\u25ab\u25b6\u25c0\u25fb-\u25fe]"
@@ -12,6 +16,35 @@ EMOJI_PATTERN = re.compile(
 BULLET_PREFIX_PATTERN = re.compile(
     r"^[\s\u2022\u2023\u25E6\u2043\u2219\*\-\+\·\▪\▫\–\—\>]+|^\s*(?:\d+[\.\)]|\([0-9]+\))\s*"
 )
+
+COMMON_STOPWORDS: Set[str] = {
+    "the", "this", "that", "these", "those", "it", "they", "he", "she", "we", "you",
+    "i", "a", "an", "in", "on", "at", "by", "for", "to", "from", "with", "as", "and",
+    "or", "but", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+    "do", "does", "did", "key", "dates", "date", "summary", "overview", "important", "notes"
+}
+
+
+def strip_markdown(text: str) -> str:
+    """Strip markdown formatting (**, __, `, #, [text](url)) while retaining text content.
+
+    Preserves the readable text while removing markup delimiters.
+    """
+    if not text:
+        return ""
+    t = text
+    # 1. Replace markdown links [text](url) with text
+    t = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", t)
+    # 2. Strip bold and italics: **text**, __text__, *text*, _text_
+    t = re.sub(r"(\*\*|__)(.*?)\1", r"\2", t)
+    t = re.sub(r"(\*|_)(.*?)\1", r"\2", t)
+    # 3. Strip inline code: `code`
+    t = re.sub(r"`(.*?)`", r"\1", t)
+    # 4. Strip heading markers: #, ##, etc.
+    t = re.sub(r"^#{1,6}\s*", "", t)
+    # 5. Remove any remaining stray markdown characters
+    t = re.sub(r"[\*#`_]", "", t)
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def strip_emojis_and_bullets(text: str) -> str:
@@ -26,6 +59,127 @@ def strip_emojis_and_bullets(text: str) -> str:
         t = BULLET_PREFIX_PATTERN.sub("", t)
         t = t.strip()
     return re.sub(r"\s+", " ", t).strip()
+
+
+def clean_claim_text(text: str) -> str:
+    """Convenience helper to strip markdown, emojis, and bullets from claim text."""
+    # Strip markdown first so bold asterisks aren't partially eaten as bullets
+    no_md = strip_markdown(text)
+    return strip_emojis_and_bullets(no_md)
+
+
+def extract_entities(text: str) -> Set[str]:
+    """Extract capitalized words and numbers from text, excluding common stopwords."""
+    if not text:
+        return set()
+    # Find words starting with an uppercase letter or number strings
+    tokens = re.findall(r"\b(?:[A-Z][a-zA-Z0-9_\-]*|\d+)\b", text)
+    entities: Set[str] = set()
+    for tok in tokens:
+        lower = tok.lower()
+        if lower not in COMMON_STOPWORDS and len(lower) > 0:
+            entities.add(lower)
+    return entities
+
+
+def extract_main_subject(question: str = "", response: str = "") -> Optional[str]:
+    """Extract the primary subject entity from the first sentence or question.
+
+    Prioritizes the first sentence of the response (e.g. bolded entity 'Mangalyaan')
+    and falls back to key entities in the question.
+    """
+    # 1. Search response first sentence
+    if response and response.strip():
+        # Find first non-heading sentence / line
+        lines = [line.strip() for line in response.splitlines() if line.strip() and not is_heading(line)]
+        if lines:
+            first_line = lines[0]
+            # Check for bold entity in first sentence: e.g. **Mangalyaan (Mars Orbiter Mission)**
+            bold_match = re.search(r"\*\*([^*]+)\*\*", first_line)
+            if bold_match:
+                cand = bold_match.group(1).strip()
+                # Take head entity before parenthesized text: e.g. 'Mangalyaan'
+                cand = re.sub(r"\s*\([^)]*\)", "", cand).strip()
+                if cand:
+                    return cand
+
+            # Look before main verb: is, was, became, has been
+            verb_match = re.search(
+                r"\b(?:is|was|are|were|has\s+been|had\s+been|became|launched)\b",
+                first_line,
+                re.IGNORECASE,
+            )
+            if verb_match:
+                subj_clause = first_line[:verb_match.start()].strip()
+                subj_clean = clean_claim_text(subj_clause)
+                # Strip leading possessive e.g. "India's Mangalyaan" -> "Mangalyaan"
+                subj_clean = re.sub(r"^[\w']+\s*'\s*s\s+", "", subj_clean, flags=re.IGNORECASE).strip()
+                subj_clean = re.sub(r"\s*\([^)]*\)", "", subj_clean).strip()
+                # If there are capitalized entities, pick the main entity
+                ents = [w for w in subj_clean.split() if w and (w[0].isupper() or w.isdigit())]
+                if ents:
+                    return " ".join(ents)
+                if subj_clean and len(subj_clean.split()) <= 4:
+                    return subj_clean
+
+    # 2. Fallback to question
+    if question and question.strip():
+        q_clean = strip_markdown(question).strip()
+        # Look for proper noun in question excluding wh-question words
+        q_tokens = re.findall(r"\b[A-Za-z0-9_\-]+\b", q_clean)
+        q_cand = [
+            tok for tok in q_tokens
+            if tok.lower() not in COMMON_STOPWORDS and tok.lower() not in {
+                "when", "where", "who", "whom", "what", "which", "how", "did", "happened", "happen",
+                "launch", "launched", "tell", "about"
+            }
+        ]
+        if q_cand:
+            return q_cand[0]
+
+    return None
+
+
+def compute_content_relevance(
+    claim_text: str,
+    snippet_text: str,
+    embedder: Any,
+) -> Tuple[float, float, float]:
+    """Compute content-based relevance: cosine similarity between embeddings plus entity overlap.
+
+    Returns:
+        (total_score, cosine_similarity, entity_overlap)
+    """
+    clean_claim = clean_claim_text(claim_text)
+    clean_snippet = snippet_text.strip()
+    if not clean_claim or not clean_snippet:
+        return (0.0, 0.0, 0.0)
+
+    # 1. Cosine similarity
+    try:
+        embs = embedder.encode([clean_claim, clean_snippet])
+        u, v = embs[0], embs[1]
+        u_norm = float(np.linalg.norm(u))
+        v_norm = float(np.linalg.norm(v))
+        if u_norm > 0 and v_norm > 0:
+            cos_sim = float(np.dot(u, v) / (u_norm * v_norm))
+        else:
+            cos_sim = 0.0
+    except Exception as e:
+        logger.warning("Embedder failure in compute_content_relevance: %s", e)
+        cos_sim = 0.0
+
+    # 2. Entity overlap (shared capitalized words and numbers)
+    claim_ents = extract_entities(clean_claim)
+    snip_ents = extract_entities(clean_snippet)
+    if claim_ents:
+        shared = claim_ents & snip_ents
+        entity_overlap = float(len(shared) / len(claim_ents))
+    else:
+        entity_overlap = 0.0
+
+    total_score = float(cos_sim + entity_overlap)
+    return (total_score, cos_sim, entity_overlap)
 
 
 def is_heading(text: str) -> bool:

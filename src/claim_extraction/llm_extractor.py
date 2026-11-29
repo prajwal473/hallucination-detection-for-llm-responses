@@ -8,7 +8,7 @@ from src.claim_extraction.base import BaseClaimExtractor
 from src.claim_extraction.rule_extractor import RuleClaimExtractor
 from src.llm.base import BaseLLMProvider
 from src.models import Claim, ClaimListPayload
-from src.utils.text_utils import find_best_span
+from src.utils.text_utils import clean_claim_text, find_best_span
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +145,8 @@ class LLMClaimExtractor(BaseClaimExtractor):
         # Map each extracted claim to an exact [start_char, end_char) span in the response
         raw_claims: List[Claim] = []
         for idx, item in enumerate(payload.claims):
+            # Strip any markdown delimiters from extracted text
+            cleaned_text = clean_claim_text(item.text.strip())
             # Try to match the provided substring first; if not found, search using claim text
             start, end = find_best_span(
                 response=response,
@@ -155,7 +157,8 @@ class LLMClaimExtractor(BaseClaimExtractor):
             raw_claims.append(
                 Claim(
                     claim_id=f"claim_{idx}",
-                    text=item.text.strip(),
+                    text=cleaned_text,
+                    decontextualized_text=cleaned_text,
                     start_char=start,
                     end_char=end,
                 )

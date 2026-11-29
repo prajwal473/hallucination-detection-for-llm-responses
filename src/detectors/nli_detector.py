@@ -218,8 +218,9 @@ class NLIDetector(BaseDetector):
         if self.max_evidence_chunks:
             relevant_evidence_with_indices = relevant_evidence_with_indices[:self.max_evidence_chunks]
 
-        # 2. Evaluate each (evidence, claim) pair separately
-        pairs = [(ev.text, claim.text) for _, ev in relevant_evidence_with_indices]
+        # 2. Evaluate each (evidence, claim) pair separately using the verification text
+        hypothesis = claim.verification_text if hasattr(claim, "verification_text") else claim.text
+        pairs = [(ev.text, hypothesis) for _, ev in relevant_evidence_with_indices]
         probs = self._predict_batch(pairs)
 
         if self._label_mapping is None:

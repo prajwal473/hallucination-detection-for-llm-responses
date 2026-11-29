@@ -367,6 +367,8 @@ def main():
                 safe_claim_title = escape_markdown_text(cv.claim.text)
                 exp_title = f"{verdict_badge} | Claim: \"{safe_claim_title}\" (Score: {cv.hallucination_score:.2f})"
                 with st.expander(exp_title):
+                    if cv.claim.decontextualized_text and cv.claim.decontextualized_text != cv.claim.text:
+                        st.caption(f"**Verified as**: *{escape_markdown_text(cv.claim.decontextualized_text)}*")
                     st.markdown(f"**Explanation**: {escape_markdown_text(cv.explanation)}")
 
                     col_left, col_right = st.columns([1, 1])

@@ -7,12 +7,19 @@ import json
 import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+import numpy as np
 import requests
 
 from src.models import Claim, Evidence
 from src.retrieval.base import BaseRetriever
 from src.utils.rate_limiter import with_retry
-from src.utils.text_utils import strip_emojis_and_bullets
+from src.utils.text_utils import (
+    clean_claim_text,
+    compute_content_relevance,
+    extract_entities,
+    extract_main_subject,
+    strip_emojis_and_bullets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +49,8 @@ class WebRetriever(BaseRetriever):
         custom_search_fn: Optional[Callable[[str, int], List[Dict[str, str]]]] = None,
         http_session: Optional[Any] = None,
         relevance_threshold: float = 0.8,
+        embedder: Optional[Any] = None,
+        recompute_scores: bool = False,
     ) -> None:
         super().__init__(top_k=top_k)
         self.timeout = timeout
@@ -49,10 +58,19 @@ class WebRetriever(BaseRetriever):
         self.custom_search_fn = custom_search_fn
         self.http_session = http_session or requests.Session()
         self.relevance_threshold = relevance_threshold
+        self._embedder = embedder
+        self.recompute_scores = recompute_scores
         self._memory_cache: Dict[str, List[Evidence]] = {}
 
         if self.cache_dir:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def embedder(self):
+        if self._embedder is None:
+            from src.retrieval.faiss_retriever import SentenceTransformersEmbedder
+            self._embedder = SentenceTransformersEmbedder()
+        return self._embedder
 
     def _get_cache_key(self, query: str) -> str:
         return hashlib.sha256(query.strip().lower().encode("utf-8")).hexdigest()
@@ -143,7 +161,7 @@ class WebRetriever(BaseRetriever):
                     Evidence(
                         text=text,
                         source=f"wikipedia: {title}",
-                        score=max(0.1, 1.0 - (rank * 0.15)),
+                        score=1.0,
                     )
                 )
 
@@ -168,7 +186,7 @@ class WebRetriever(BaseRetriever):
                             Evidence(
                                 text=f"{title}: {snippet}",
                                 source=f"ddg: {res.get('href', title)}",
-                                score=max(0.1, 0.9 - (rank * 0.15)),
+                                score=1.0,
                             )
                         )
         except Exception as e:
@@ -176,11 +194,91 @@ class WebRetriever(BaseRetriever):
 
         return results
 
+    def _score_and_filter_evidence(self, claim: Claim, raw_evidence: List[Evidence]) -> List[Evidence]:
+        """Compute content-based relevance (cosine similarity + entity overlap) and drop low scores."""
+        if not raw_evidence:
+            return []
+
+        claim_stmt = (
+            claim.verification_text
+            if hasattr(claim, "verification_text") and claim.verification_text
+            else claim.text
+        )
+        clean_claim = clean_claim_text(claim_stmt).strip()
+        claim_ents = extract_entities(clean_claim)
+
+        # Batch encode claim and candidate snippets together for maximum efficiency
+        texts_to_encode = [clean_claim] + [ev.text.strip() for ev in raw_evidence]
+        try:
+            embs = self.embedder.encode(texts_to_encode)
+            claim_emb = embs[0]
+            claim_norm = float(np.linalg.norm(claim_emb))
+            snip_embs = embs[1:]
+        except Exception as e:
+            logger.warning("Embedder failure in _score_and_filter_evidence: %s", e)
+            claim_emb = None
+            claim_norm = 0.0
+            snip_embs = None
+
+        scored: List[Evidence] = []
+        for i, ev in enumerate(raw_evidence):
+            clean_snippet = ev.text.strip()
+            # Cosine similarity
+            if claim_emb is not None and snip_embs is not None and claim_norm > 0:
+                s_emb = snip_embs[i]
+                s_norm = float(np.linalg.norm(s_emb))
+                if s_norm > 0:
+                    cos_sim = float(np.dot(claim_emb, s_emb) / (claim_norm * s_norm))
+                else:
+                    cos_sim = 0.0
+            else:
+                cos_sim = 0.0
+
+            # Entity overlap
+            snip_ents = extract_entities(clean_snippet)
+            if claim_ents:
+                shared = claim_ents & snip_ents
+                entity_overlap = float(len(shared) / len(claim_ents))
+            else:
+                entity_overlap = 0.0
+
+            total_score = float(cos_sim + entity_overlap)
+            scored.append(
+                Evidence(
+                    text=ev.text,
+                    source=ev.source,
+                    score=total_score,
+                )
+            )
+
+        # Drop snippets below relevance threshold
+        filtered = [ev for ev in scored if ev.score >= self.relevance_threshold]
+        if not filtered:
+            logger.info(
+                "All candidate snippets fell below relevance threshold (%.2f) for claim '%s'. Abstaining.",
+                self.relevance_threshold,
+                claim_stmt,
+            )
+            return []
+
+        filtered.sort(key=lambda ev: ev.score, reverse=True)
+        return filtered[: self.top_k]
+
     def retrieve(self, claim: Claim, question: str = "") -> List[Evidence]:
         """Retrieve evidence for a claim with Wikipedia -> DuckDuckGo fallback and caching."""
-        # Build query from cleaned claim text
-        clean_text = strip_emojis_and_bullets(claim.text).strip()
-        query = clean_text or claim.text.strip()
+        # Build query: include the main entity from the question/first sentence, not only the fragment
+        query_base = (
+            claim.verification_text
+            if hasattr(claim, "verification_text") and claim.verification_text
+            else claim.text
+        )
+        clean_query = clean_claim_text(query_base).strip()
+
+        subject = extract_main_subject(question=question)
+        if subject and subject.lower() not in clean_query.lower():
+            clean_query = f"{subject} {clean_query}".strip()
+
+        query = clean_query or claim.text.strip()
         if not query:
             return []
 
@@ -203,55 +301,61 @@ class WebRetriever(BaseRetriever):
             self._memory_cache[cache_key] = cached_disk
             return cached_disk
 
-        evidence: List[Evidence] = []
+        raw_evidence: List[Evidence] = []
 
         # 3. Custom search function (injected for tests)
         if self.custom_search_fn is not None:
             try:
                 raw_results = self.custom_search_fn(query, self.top_k)
+                has_explicit_scores = (
+                    all("score" in item for item in raw_results) if raw_results else False
+                )
                 for rank, item in enumerate(raw_results):
-                    evidence.append(
+                    score_val = float(item.get("score", 1.0)) if "score" in item else 1.0
+                    raw_evidence.append(
                         Evidence(
                             text=item.get("text", ""),
                             source=item.get("source", "custom_search"),
-                            score=float(item.get("score", 1.0 - rank * 0.1)),
+                            score=score_val,
                         )
                     )
+                # If custom search provided explicit scores and recompute_scores is False, respect them
+                if has_explicit_scores and not self.recompute_scores:
+                    evidence = [ev for ev in raw_evidence if ev.score >= self.relevance_threshold]
+                    evidence.sort(key=lambda ev: ev.score, reverse=True)
+                    if not evidence:
+                        return []
+                    evidence = evidence[: self.top_k]
+                    self._memory_cache[cache_key] = evidence
+                    self._write_disk_cache(cache_key, evidence)
+                    return evidence
             except Exception as e:
                 logger.warning("Custom search function failed: %s", e)
                 return []
         else:
             # 4. Wikipedia search + intro extracts
             try:
-                evidence = self._search_wikipedia(query, self.top_k)
+                raw_evidence = self._search_wikipedia(query, self.top_k)
             except Exception as wiki_err:
                 logger.warning("Wikipedia API failed for '%s': %s", query, wiki_err)
-                evidence = []
+                raw_evidence = []
 
             # 5. Fallback to DuckDuckGo if Wikipedia returned nothing or failed
-            if not evidence:
+            if not raw_evidence:
                 logger.info("Wikipedia returned empty for '%s'; attempting DuckDuckGo fallback.", query)
                 try:
-                    evidence = self._search_duckduckgo(query, self.top_k)
+                    raw_evidence = self._search_duckduckgo(query, self.top_k)
                 except Exception as ddg_err:
                     logger.warning("DuckDuckGo search failed: %s", ddg_err)
-                    evidence = []
+                    raw_evidence = []
 
-        # Abstain (zero evidence) when the best snippet is below the relevance threshold
-        if evidence:
-            best_score = max((e.score for e in evidence), default=0.0)
-            if best_score < self.relevance_threshold:
-                logger.info(
-                    "Best evidence snippet score (%.2f) below relevance threshold (%.2f) for query '%s'. Abstaining.",
-                    best_score,
-                    self.relevance_threshold,
-                    query,
-                )
-                return []
+        # Content-based relevance scoring and filtering
+        evidence = self._score_and_filter_evidence(claim, raw_evidence)
+        if not evidence:
+            return []
 
         # Only cache non-empty, successful results
-        if evidence:
-            self._memory_cache[cache_key] = evidence
-            self._write_disk_cache(cache_key, evidence)
+        self._memory_cache[cache_key] = evidence
+        self._write_disk_cache(cache_key, evidence)
 
         return evidence

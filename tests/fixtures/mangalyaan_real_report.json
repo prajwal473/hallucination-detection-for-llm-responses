@@ -1,0 +1,322 @@
+{
+  "question": "when did the mangalayana happened?",
+  "response": "India's **Mangalyaan (Mars Orbiter Mission)** was launched on **5 November 2013** by ISRO.\n\nKey dates:\n- 🚀 **Launch:** 5 November 2013\n- 🪐 **Entered Mars orbit:** 24 September 2014\n- 🇮🇳 **Achievement:** India became the first country to successfully reach Mars orbit on its maiden attempt.\n- 🛰️ **Mission ended:** September 2022, after losing communication with the spacecraft.\n\nIt was India's first interplanetary mission.",
+  "claims": [
+    {
+      "claim": {
+        "claim_id": "claim_0",
+        "text": "India's **Mangalyaan (Mars Orbiter Mission)** was launched on **5 November 2013** by ISRO.",
+        "start_char": 0,
+        "end_char": 90
+      },
+      "evidence": [
+        {
+          "text": "Mars Orbiter Mission - Wikipedia: It made India the first Asian nation to reach Martian orbit.",
+          "source": "ddg: https://en.wikipedia.org/wiki/Mars_Orbiter_Mission",
+          "score": 0.9
+        },
+        {
+          "text": "Indian Mars exploration missions - Wikipedia: The Indian Mars exploration missions are an ongoing series of outer space missions by ISRO for the exploration of Mars. The exploration is currently in the primary phase with Orbiter missions.",
+          "source": "ddg: https://en.wikipedia.org/wiki/Indian_Mars_exploration_missions",
+          "score": 0.75
+        },
+        {
+          "text": "Mars Orbiter Mission - Indian Space Research Organisation (ISRO): Sep 25, 2026 · India’s ability to successfully realize the complex mission to Mars in its first attempt, in a cost-effective (Rupees 450 Cr) has captured the world attention and has propelled India’s image as a credible space fairing nation to greater heights.",
+          "source": "ddg: https://www.isro.gov.in/MarsOrbiterMissionSpacecraft.html",
+          "score": 0.6000000000000001
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.9995482627418824,
+          "raw_scores": {
+            "p_entailment": 0.00008130506466841325,
+            "p_contradiction": 0.000451737258117646,
+            "p_neutral": 0.9994669556617737,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI evidence is inconclusive (snippet 0: entailment=0.00, contradiction=0.00, neutral=1.00).",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "Consensus hallucination score: 0.50 (Unverifiable). Detector breakdown: [nli: Unverifiable (conf=1.00) - NLI evidence is inconclusive (snippet 0: entailment=0.00, contradiction=0.00, neutral=1.00).]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_1",
+        "text": "Launch:** 5 November 2013",
+        "start_char": 103,
+        "end_char": 134
+      },
+      "evidence": [
+        {
+          "text": "November 5: November 5 is the 309th day of the year (310th in leap years) in the Gregorian calendar;  56 days remain until the end of the year.",
+          "source": "wikipedia: November 5",
+          "score": 1.0
+        },
+        {
+          "text": "SpaceX launch vehicles: SpaceX manufactures launch vehicles to operate its launch provider services and to execute its various exploration goals. SpaceX manufactures and operates two members of the Falcon 9 family, the Falcon 9 Block 5, a medium-lift launch vehicle and the Falcon Heavy, a heavy-lift launch vehicle – both of which are powered by SpaceX Merlin engines and employ VTVL technologies to reuse the first stage. As of 2024, the company is also developing the fully reusable Starship launch system, which will",
+          "source": "wikipedia: SpaceX launch vehicles",
+          "score": 0.85
+        },
+        {
+          "text": "Kennedy Space Center Launch Complex 39A: Launch Complex 39A (LC-39A) is the first of Launch Complex 39's three launch sub-complexes, located at NASA's Kennedy Space Center in Merritt Island, Florida. The main launch pad, along with Launch Complex 39B, was built in the 1960s to accommodate the Saturn V launch vehicle, and has been used to support NASA crewed space flight missions, including the historic Apollo 11 moon landing and the Space Shuttle. Since 2014, the site has been leased by SpaceX and supports launches of the Falcon 9 and",
+          "source": "wikipedia: Kennedy Space Center Launch Complex 39A",
+          "score": 0.7
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Contradicted",
+          "confidence": 0.9435184001922607,
+          "raw_scores": {
+            "p_entailment": 0.007626226171851158,
+            "p_contradiction": 0.9435184001922607,
+            "p_neutral": 0.048855338245630264,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI cross-encoder found contradicting evidence in snippet 0 with probability 0.94.",
+          "error": false
+        }
+      },
+      "final_verdict": "Contradicted",
+      "hallucination_score": 0.9717592000961304,
+      "explanation": "Consensus hallucination score: 0.97 (Contradicted). Detector breakdown: [nli: Contradicted (conf=0.94) - NLI cross-encoder found contradicting evidence in snippet 0 with probability 0.94.]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_2",
+        "text": "Entered Mars orbit:** 24 September 2014",
+        "start_char": 135,
+        "end_char": 180
+      },
+      "evidence": [
+        {
+          "text": "Mars Orbiter Mission: Mars Orbiter Mission (MOM), unofficially known as Mangalyaan (Sanskrit: Maṅgala 'Mars', Yāna 'Craft, Vehicle'), is a space probe orbiting Mars since 24 September 2014. It was launched on 5 November 2013 by the Indian Space Research Organisation (ISRO). It was India's first interplanetary mission and it made ISRO the fourth space agency to achieve Mars orbit, after Soviet space program, NASA, and the European Space Agency. It made India the first Asian nation to reach Martian orbit. It also made",
+          "source": "wikipedia: Mars Orbiter Mission",
+          "score": 1.0
+        },
+        {
+          "text": "Mars Reconnaissance Orbiter: The Mars Reconnaissance Orbiter (MRO) is a spacecraft designed to search for the existence of water on Mars and provide support for missions to Mars, as part of NASA's Mars Exploration Program. It was launched from Cape Canaveral on August 12, 2005, at 11:43 UTC and reached Mars on March 10, 2006, at 21:24 UTC. In November 2006, after six months of aerobraking, it entered its final science orbit and began its primary science  phase.\nMission objectives include observing the climate of Mars,",
+          "source": "wikipedia: Mars Reconnaissance Orbiter",
+          "score": 0.85
+        },
+        {
+          "text": "List of Mars orbiters: The following table is a list of Mars orbiters, consisting of space probes which were launched from Earth and are currently orbiting Mars. As of August 2023, there have been 18 spacecraft missions operating in Mars' orbit, 7 of which are currently active.",
+          "source": "wikipedia: List of Mars orbiters",
+          "score": 0.7
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.9116468653082848,
+          "raw_scores": {
+            "p_entailment": 0.08835313469171524,
+            "p_contradiction": 0.011749417521059513,
+            "p_neutral": 0.8998973965644836,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI evidence is inconclusive (snippet 0: entailment=0.09, contradiction=0.01, neutral=0.90).",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "Consensus hallucination score: 0.50 (Unverifiable). Detector breakdown: [nli: Unverifiable (conf=0.91) - NLI evidence is inconclusive (snippet 0: entailment=0.09, contradiction=0.01, neutral=0.90).]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_3",
+        "text": "Achievement:** India became the first country to successfully reach Mars orbit on its maiden attempt.",
+        "start_char": 181,
+        "end_char": 289
+      },
+      "evidence": [
+        {
+          "text": "History of spaceflight: Spaceflight began in the 20th century following theoretical and practical breakthroughs by Konstantin Tsiolkovsky, Robert H. Goddard, and Hermann Oberth, each of whom published works proposing rockets as the means for spaceflight. The first successful large-scale rocket programs were initiated in Nazi Germany by Wernher von Braun. The Soviet Union took the lead in the early post-war Space Race, launching the first satellite, the first animal, the first human and the first woman into orbit. The",
+          "source": "wikipedia: History of spaceflight",
+          "score": 1.0
+        },
+        {
+          "text": "2020 in spaceflight: This article documents notable spaceflight events during the year 2020.",
+          "source": "wikipedia: 2020 in spaceflight",
+          "score": 0.85
+        },
+        {
+          "text": "Reusable launch vehicle: A reusable launch vehicle has parts that can be recovered and reflown, while carrying payloads from the surface to outer space. Rocket stages are the most common launch vehicle parts aimed for reuse. Smaller parts such as fairings, boosters or rocket engines can also be reused, though reusable spacecraft may be launched on top of an expendable launch vehicle. Reusable launch vehicles do not need to make these parts for each launch, therefore reducing its launch cost significantly. However,",
+          "source": "wikipedia: Reusable launch vehicle",
+          "score": 0.7
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Contradicted",
+          "confidence": 0.9985104203224182,
+          "raw_scores": {
+            "p_entailment": 0.000029161912607378326,
+            "p_contradiction": 0.9985104203224182,
+            "p_neutral": 0.001460378640331328,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI cross-encoder found contradicting evidence in snippet 0 with probability 1.00.",
+          "error": false
+        }
+      },
+      "final_verdict": "Contradicted",
+      "hallucination_score": 0.9992552101612091,
+      "explanation": "Consensus hallucination score: 1.00 (Contradicted). Detector breakdown: [nli: Contradicted (conf=1.00) - NLI cross-encoder found contradicting evidence in snippet 0 with probability 1.00.]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_4",
+        "text": "Mission ended:** September 2022, after losing communication with the spacecraft.",
+        "start_char": 290,
+        "end_char": 377
+      },
+      "evidence": [
+        {
+          "text": "Voyager 2: Voyager 2 is a space probe launched by NASA on August 20, 1977, as a part of the Voyager program. It was launched on a trajectory towards the gas giants (Jupiter and Saturn) and enabled further encounters with the ice giants (Uranus and Neptune). The only spacecraft to have visited either of the ice giant planets, it was the third of five spacecraft to achieve Solar escape velocity, which allowed it to leave the Solar System. Launched 16 days before its twin Voyager 1, the primary mission of",
+          "source": "wikipedia: Voyager 2",
+          "score": 1.0
+        },
+        {
+          "text": "Voyager 1: Voyager 1 is a space probe launched by NASA on September 5, 1977, as part of the Voyager program, to study the outer Solar System and the interstellar space beyond the Sun's heliosphere. At a distance of 173.02 AU (25.9 billion km; 16.1 billion mi) as of November 2026, it is the most distant human-made object from Earth. \nIt was launched 16 days after its twin, Voyager 2. It communicates through the NASA Deep Space Network (DSN) to receive routine commands and to transmit data to Earth.",
+          "source": "wikipedia: Voyager 1",
+          "score": 0.85
+        },
+        {
+          "text": "Artemis I: Artemis I (November 16 – December 11, 2022), formerly Exploration Mission-1 (EM-1), was an uncrewed Moon-orbiting mission. As the first major spaceflight of NASA's Artemis program, Artemis I marked the agency's return to lunar exploration after the conclusion of the Apollo program nearly five decades earlier. It was the first integrated flight test of the Orion spacecraft and Space Launch System (SLS) rocket, and its main objective was to test the Orion spacecraft, especially its heat shield,",
+          "source": "wikipedia: Artemis I",
+          "score": 0.7
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.948162991553545,
+          "raw_scores": {
+            "p_entailment": 0.0005702342605218291,
+            "p_contradiction": 0.051837008446455,
+            "p_neutral": 0.9475926756858826,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI evidence is inconclusive (snippet 0: entailment=0.00, contradiction=0.05, neutral=0.95).",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "Consensus hallucination score: 0.50 (Unverifiable). Detector breakdown: [nli: Unverifiable (conf=0.95) - NLI evidence is inconclusive (snippet 0: entailment=0.00, contradiction=0.05, neutral=0.95).]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_5",
+        "text": "It was India's first interplanetary mission.",
+        "start_char": 379,
+        "end_char": 423
+      },
+      "evidence": [
+        {
+          "text": "Mars Orbiter Mission: Mars Orbiter Mission (MOM), unofficially known as Mangalyaan (Sanskrit: Maṅgala 'Mars', Yāna 'Craft, Vehicle'), is a space probe orbiting Mars since 24 September 2014. It was launched on 5 November 2013 by the Indian Space Research Organisation (ISRO). It was India's first interplanetary mission and it made ISRO the fourth space agency to achieve Mars orbit, after Soviet space program, NASA, and the European Space Agency. It made India the first Asian nation to reach Martian orbit. It also made",
+          "source": "wikipedia: Mars Orbiter Mission",
+          "score": 1.0
+        },
+        {
+          "text": "List of ISRO missions: This is a list of ISRO missions. ISRO has carried out 136 spacecraft missions, 106 launch missions and planned several missions including the Gaganyaan (crewed/robotic) and Interplanetary mission such as Chandrayaan-4, Lunar Polar Exploration Mission, Venus Orbiter Mission and Mars Lander Mission.",
+          "source": "wikipedia: List of ISRO missions",
+          "score": 0.85
+        },
+        {
+          "text": "Mission Mangal: Mission Mangal (transl. Mission Mars) is a 2019 Indian drama film directed by Jagan Shakti and produced by Fox Star Studios, Cape of Good Films, Hope Productions, Aruna Bhatia and Anil Naidu. Loosely based on the life of scientists at the ISRO who contributed to India's first interplanetary expedition Mars Orbiter Mission, it cast of Akshay Kumar, Vidya Balan, Sonakshi Sinha, Taapsee Pannu, Nithya Menen (in her Hindi debut), Kirti Kulhari, Sharman Joshi in lead roles alongside H. G. Dattatreya,",
+          "source": "wikipedia: Mission Mangal",
+          "score": 0.7
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Supported",
+          "confidence": 0.9932426810264587,
+          "raw_scores": {
+            "p_entailment": 0.9932426810264587,
+            "p_contradiction": 0.0021419888362288475,
+            "p_neutral": 0.004615314770489931,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI cross-encoder found supporting evidence in snippet 0 with probability 0.99.",
+          "error": false
+        }
+      },
+      "final_verdict": "Supported",
+      "hallucination_score": 0.00337865948677063,
+      "explanation": "Consensus hallucination score: 0.00 (Supported). Detector breakdown: [nli: Supported (conf=0.99) - NLI cross-encoder found supporting evidence in snippet 0 with probability 0.99.]"
+    }
+  ],
+  "overall_score": 0.5790655116240183,
+  "hallucinated_spans": [
+    [
+      103,
+      134
+    ],
+    [
+      181,
+      289
+    ]
+  ],
+  "supported_spans": [
+    [
+      379,
+      423
+    ]
+  ],
+  "unverifiable_spans": [
+    [
+      0,
+      90
+    ],
+    [
+      135,
+      180
+    ],
+    [
+      290,
+      377
+    ]
+  ],
+  "metadata": {
+    "detectors_used": [
+      "nli"
+    ],
+    "retrieval_mode": "web",
+    "context_provided": false,
+    "context_zero_evidence": false,
+    "error_counts": {
+      "nli": 0
+    },
+    "claim_count": 6,
+    "elapsed_times": {
+      "extraction": 0.020104300001548836,
+      "retrieval": 12.335364499998832,
+      "verification": 65.15411289999975,
+      "total": 77.50961610000013
+    },
+    "extraction_fallback": false,
+    "extraction_fallback_error": null,
+    "any_detector_error": false,
+    "alternative_scores": {
+      "mean": 0.5790655116240183,
+      "max": 0.9992552101612091,
+      "noisy_or": 0.9999973797005117
+    },
+    "warnings": []
+  }
+}

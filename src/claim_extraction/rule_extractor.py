@@ -6,7 +6,12 @@ import re
 from typing import List
 from src.claim_extraction.base import BaseClaimExtractor
 from src.models import Claim
-from src.utils.text_utils import is_heading, split_into_sentences, strip_emojis_and_bullets
+from src.utils.text_utils import (
+    clean_claim_text,
+    extract_main_subject,
+    is_heading,
+    split_into_sentences,
+)
 
 
 class RuleClaimExtractor(BaseClaimExtractor):
@@ -19,6 +24,9 @@ class RuleClaimExtractor(BaseClaimExtractor):
         """Extract claims by splitting on newlines and bullet markers, cleaning text while preserving spans."""
         if not response or not response.strip():
             return []
+
+        # Extract main subject entity from first sentence or question for decontextualizing bullet claims
+        subject = extract_main_subject(question=question, response=response)
 
         # 1. Split on newlines first to preserve line blocks and their exact offsets
         line_matches = list(re.finditer(r"[^\r\n]+", response))
@@ -70,18 +78,29 @@ class RuleClaimExtractor(BaseClaimExtractor):
                     if is_heading(sent_text):
                         continue
 
-                    cleaned_claim_text = strip_emojis_and_bullets(sent_text)
+                    # Strip markdown (**, __, `, #, links) and bullets/emojis from claim text
+                    cleaned_claim_text = clean_claim_text(sent_text)
                     if not cleaned_claim_text or is_heading(cleaned_claim_text):
                         continue
 
-                    # Exact character span in the original response text
+                    # Exact character span in the original response text (preserving full markdown / bullet span)
                     abs_sent_start = abs_chunk_start + s_start
                     abs_sent_end = abs_chunk_start + s_end
+
+                    # Decontextualize "Label: value" bullets: "<subject> <label>: <value>"
+                    decontextualized = cleaned_claim_text
+                    label_match = re.match(r"^([A-Za-z0-9\s\(\)\-]{1,50}):\s*(.+)$", cleaned_claim_text)
+                    if label_match and subject:
+                        label = label_match.group(1).strip()
+                        val = label_match.group(2).strip()
+                        label_cased = label.lower() if len(label.split()) == 1 else label
+                        decontextualized = f"{subject} {label_cased}: {val}"
 
                     raw_claims.append(
                         Claim(
                             claim_id=f"claim_{claim_idx}",
                             text=cleaned_claim_text,
+                            decontextualized_text=decontextualized,
                             start_char=abs_sent_start,
                             end_char=abs_sent_end,
                         )

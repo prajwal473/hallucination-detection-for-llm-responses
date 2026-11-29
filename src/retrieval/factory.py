@@ -63,6 +63,7 @@ def get_retriever(
             custom_search_fn=custom_search_fn,
             cache_dir=web_cache,
             relevance_threshold=getattr(retrieval_cfg, "relevance_threshold", 0.8),
+            embedder=embedder,
         )
 
     # 3. Otherwise, use NullRetriever

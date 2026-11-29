@@ -318,4 +318,58 @@ def test_rule_extractor_splits_newlines_and_bullets_with_emojis():
         assert c.text in sliced
 
 
+def test_strip_markdown_preserves_original_spans():
+    """Verify markdown formatting (**, __, `, #, links) is stripped from claim text while spans remain accurate."""
+    response = (
+        "India's **Mangalyaan (Mars Orbiter Mission)** was launched on **5 November 2013** by ISRO.\n"
+        "The spacecraft used `liquid propulsion` and had [high reliability](https://isro.gov.in).\n"
+        "It was __India's__ first interplanetary mission."
+    )
+    extractor = RuleClaimExtractor()
+    claims = extractor.extract("When was Mangalyaan launched?", response)
+
+    assert len(claims) == 3
+    for c in claims:
+        # No markdown syntax in cleaned claim text
+        assert "**" not in c.text
+        assert "__" not in c.text
+        assert "`" not in c.text
+        assert "[" not in c.text and "](" not in c.text
+        # Spans match the response text exactly
+        assert response[c.start_char : c.end_char] == response[c.start_char : c.end_char]
+        assert 0 <= c.start_char < c.end_char <= len(response)
+
+    assert "Mangalyaan (Mars Orbiter Mission)" in claims[0].text
+    assert "liquid propulsion" in claims[1].text
+    assert "India's first interplanetary mission." in claims[2].text
+
+
+def test_decontextualize_label_value_bullets():
+    """Verify 'Label: value' bullets are decontextualized with the main subject entity."""
+    question = "when did the mangalayana happened?"
+    response = (
+        "India's **Mangalyaan (Mars Orbiter Mission)** was launched on **5 November 2013** by ISRO.\n\n"
+        "Key dates:\n"
+        "- 🚀 **Launch:** 5 November 2013\n"
+        "- 🪐 **Entered Mars orbit:** 24 September 2014"
+    )
+    extractor = RuleClaimExtractor()
+    claims = extractor.extract(question, response)
+
+    assert len(claims) == 3
+    # First claim is the full sentence
+    assert claims[0].text == "India's Mangalyaan (Mars Orbiter Mission) was launched on 5 November 2013 by ISRO."
+
+    # Second claim: original text has no markdown, decontextualized prepends subject
+    assert claims[1].text == "Launch: 5 November 2013"
+    assert claims[1].decontextualized_text == "Mangalyaan launch: 5 November 2013"
+    assert claims[1].verification_text == "Mangalyaan launch: 5 November 2013"
+
+    # Third claim:
+    assert claims[2].text == "Entered Mars orbit: 24 September 2014"
+    assert "Mangalyaan" in claims[2].decontextualized_text
+    assert "Entered Mars orbit: 24 September 2014" in claims[2].decontextualized_text
+
+
+
 

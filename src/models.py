@@ -22,6 +22,15 @@ class Claim(BaseModel):
     text: str = Field(description="The atomic claim statement")
     start_char: int = Field(ge=0, description="Start character offset in original response")
     end_char: int = Field(ge=0, description="End character offset in original response")
+    decontextualized_text: Optional[str] = Field(
+        default=None,
+        description="Decontextualized statement including subject entity for standalone verification",
+    )
+
+    @property
+    def verification_text(self) -> str:
+        """The statement to verify against evidence: decontextualized text if available, else text."""
+        return self.decontextualized_text.strip() if self.decontextualized_text and self.decontextualized_text.strip() else self.text.strip()
 
     @field_validator("end_char")
     @classmethod

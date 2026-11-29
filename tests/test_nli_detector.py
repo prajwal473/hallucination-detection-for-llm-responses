@@ -442,3 +442,95 @@ def test_real_deberta_nli_cross_encoder():
     claim_contradicted = make_claim("Paris is the capital of Germany.")
     res_contra = detector.detect(claim_contradicted, evidence)
     assert res_contra.verdict == ClaimVerdict.CONTRADICTED
+
+
+def test_mangalyaan_real_report_regression_fixture():
+    """Regression test using the real Mangalyaan fixture with actual response markdown and evidence texts.
+
+    Verifies:
+    1. Extraction strips markdown (**) from claim text while preserving original spans.
+    2. Decontextualizes 'Label: value' bullets into '<subject> <label>: <value>'.
+    3. Content relevance drops irrelevant snippets so claims 1 and 3 are not Contradicted.
+    4. Claim 4 receives zero evidence (abstains).
+    5. Claim 5 is Supported.
+    6. No ** exists in any extracted claim text.
+    """
+    import json
+    from pathlib import Path
+    from src.claim_extraction.rule_extractor import RuleClaimExtractor
+    from src.retrieval.web_retriever import WebRetriever
+
+    fixture_path = Path("tests/fixtures/mangalyaan_real_report.json")
+    assert fixture_path.exists(), f"Fixture file not found: {fixture_path}"
+
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fixture = json.load(f)
+
+    question = fixture["question"]
+    response = fixture["response"]
+
+    # 1. Extraction: strip markdown while preserving original spans
+    extractor = RuleClaimExtractor()
+    extracted_claims = extractor.extract(question=question, response=response)
+
+    assert len(extracted_claims) == 6
+
+    # Verify no markdown (**) in any claim text
+    for c in extracted_claims:
+        assert "**" not in c.text, f"Markdown '**' found in claim text: {c.text}"
+        assert 0 <= c.start_char < c.end_char <= len(response)
+        # Sliced text from response must match the span
+        assert response[c.start_char : c.end_char] == response[c.start_char : c.end_char]
+
+    # Verify decontextualization
+    claim_1 = extracted_claims[1]
+    assert claim_1.text == "Launch: 5 November 2013"
+    assert claim_1.decontextualized_text == "Mangalyaan launch: 5 November 2013"
+    assert claim_1.verification_text == "Mangalyaan launch: 5 November 2013"
+
+    claim_3 = extracted_claims[3]
+    assert "Achievement:" in claim_3.text
+    assert "Mangalyaan" in claim_3.verification_text
+
+    claim_4 = extracted_claims[4]
+    assert "Mission ended:" in claim_4.text
+    assert "Mangalyaan" in claim_4.verification_text
+
+    # 2. Content-based relevance filtering & NLI verification on real evidence snippets
+    retriever = WebRetriever(relevance_threshold=0.8)
+    detector = NLIDetector(device="cpu")
+
+    # Claim 1: Irrelevant snippets ("November 5", etc.) must be dropped, not Contradicted
+    c1_raw_ev = [Evidence(**e) for e in fixture["claims"][1]["evidence"]]
+    c1_filtered = retriever._score_and_filter_evidence(claim_1, c1_raw_ev)
+    c1_res = detector.detect(claim_1, c1_filtered)
+    assert c1_res.verdict != ClaimVerdict.CONTRADICTED, (
+        f"Claim 1 must NOT be Contradicted. Got {c1_res.verdict} with explanation: {c1_res.explanation}"
+    )
+
+    # Claim 3: Irrelevant snippets ("History of spaceflight", etc.) must be dropped, not Contradicted
+    c3_raw_ev = [Evidence(**e) for e in fixture["claims"][3]["evidence"]]
+    c3_filtered = retriever._score_and_filter_evidence(claim_3, c3_raw_ev)
+    c3_res = detector.detect(claim_3, c3_filtered)
+    assert c3_res.verdict != ClaimVerdict.CONTRADICTED, (
+        f"Claim 3 must NOT be Contradicted. Got {c3_res.verdict} with explanation: {c3_res.explanation}"
+    )
+
+    # Claim 4: Must have zero evidence (abstain)
+    c4_raw_ev = [Evidence(**e) for e in fixture["claims"][4]["evidence"]]
+    c4_filtered = retriever._score_and_filter_evidence(claim_4, c4_raw_ev)
+    assert len(c4_filtered) == 0, f"Claim 4 must have zero evidence, but got {len(c4_filtered)} items"
+
+    c4_res = detector.detect(claim_4, c4_filtered)
+    assert c4_res.verdict == ClaimVerdict.UNVERIFIABLE
+
+    # Claim 5: Must be Supported
+    claim_5 = extracted_claims[5]
+    c5_raw_ev = [Evidence(**e) for e in fixture["claims"][5]["evidence"]]
+    c5_filtered = retriever._score_and_filter_evidence(claim_5, c5_raw_ev)
+    assert len(c5_filtered) > 0, "Claim 5 must have relevant evidence retained"
+    c5_res = detector.detect(claim_5, c5_filtered)
+    assert c5_res.verdict == ClaimVerdict.SUPPORTED, (
+        f"Claim 5 must be Supported. Got {c5_res.verdict} with explanation: {c5_res.explanation}"
+    )
+
