@@ -371,5 +371,53 @@ def test_decontextualize_label_value_bullets():
     assert "Entered Mars orbit: 24 September 2014" in claims[2].decontextualized_text
 
 
+def test_is_non_claim_and_drop_questions():
+    """Verify non-claims (questions, offers, pleasantries) are filtered out."""
+    from src.utils.text_utils import is_non_claim
+
+    assert is_non_claim("Would you also like the timeline of Chandrayaan-1 and Chandrayaan-3 for comparison?")
+    assert is_non_claim("Do you have any more questions about this mission?")
+    assert is_non_claim("Let me know if you need more details.")
+    assert is_non_claim("Hope this helps!")
+    assert not is_non_claim("Chandrayaan-2 was launched on 22 July 2019.")
+
+
+def test_date_bullet_rewriting_and_no_repeated_subject():
+    """Verify '22 July 2019: X' is rewritten as 'On 22 July 2019, X' without subject duplication."""
+    from src.utils.text_utils import rewrite_date_bullet
+
+    rewritten, matched = rewrite_date_bullet("22 July 2019: Chandrayaan-2 launched from Sriharikota, India.")
+    assert matched is True
+    assert rewritten == "On 22 July 2019, Chandrayaan-2 launched from Sriharikota, India."
+
+    extractor = RuleClaimExtractor()
+    claims = extractor.extract(
+        question="when did the chandrarayana 2 happenned?",
+        response="**Chandrayaan-2** was launched in 2019.\n- **22 July 2019:** Chandrayaan-2 launched from Sriharikota, India.",
+    )
+    assert len(claims) == 2
+    c1 = claims[1]
+    assert c1.text == "22 July 2019: Chandrayaan-2 launched from Sriharikota, India."
+    # Must NOT have duplicate "Chandrayaan-2"
+    assert "Chandrayaan-2 Chandrayaan-2" not in c1.verification_text
+    assert c1.verification_text == "On 22 July 2019, Chandrayaan-2 launched from Sriharikota, India."
+
+
+def test_callout_marker_stripping_not_a_label():
+    """Verify 'Important:' is stripped as a callout and not treated as a property label."""
+    extractor = RuleClaimExtractor()
+    response = (
+        "**Chandrayaan-2** was a lunar mission.\n\n"
+        "**Important:** Although the Vikram lander crashed, the orbiter succeeded."
+    )
+    claims = extractor.extract(question="What happened to Chandrayaan-2?", response=response)
+    assert len(claims) == 2
+    c1 = claims[1]
+    assert not c1.text.lower().startswith("important:")
+    assert "important:" not in c1.verification_text.lower()
+    assert "Although the Vikram lander crashed" in c1.verification_text
+
+
+
 
 

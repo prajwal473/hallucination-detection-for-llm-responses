@@ -1,0 +1,318 @@
+{
+  "question": "when did the chandrarayana 2 happenned?",
+  "response": "**Chandrayaan-2** was launched on **22 July 2019** by ISRO (Indian Space Research Organisation).\n\nHere is its timeline:\n\n- **22 July 2019:** Chandrayaan-2 launched from Sriharikota, India.\n- **20 August 2019:** Successfully entered lunar orbit.\n- **2 September 2019:** Vikram lander separated from the orbiter.\n- **6–7 September 2019:** Vikram lander attempted a soft landing near the Moon's south pole but lost communication during the final descent.\n- **8 September 2019:** ISRO confirmed that the lander had hard-landed.\n  \n**Important:** Although the Vikram lander could not complete its soft landing, the Chandrayaan-2 orbiter successfully entered lunar orbit and continued its scientific mission.\n\nWould you also like the timeline of Chandrayaan-1 and Chandrayaan-3 for comparison?",
+  "claims": [
+    {
+      "claim": {
+        "claim_id": "claim_0",
+        "text": "Chandrayaan-2 was launched on 22 July 2019 by ISRO (Indian Space Research Organisation).",
+        "start_char": 0,
+        "end_char": 96,
+        "decontextualized_text": "Chandrayaan-2 was launched on 22 July 2019 by ISRO (Indian Space Research Organisation)."
+      },
+      "evidence": [
+        {
+          "text": "Chandrayaan2 - Indian Space Research Organisation (ISRO): Sep 28, 2022 · On August 20, 2019, Chandrayaan-2 was successfully inserted into lunar orbit. While orbiting the moon in a 100 km lunar polar orbit, on September 02, 2019, Vikram Lander was separated from the Orbiter in preparation for landing.",
+          "source": "ddg: https://www.isro.gov.in/Chandrayaan_2.html",
+          "score": 1.6128340231047735
+        },
+        {
+          "text": "Chandrayaan programme - Wikipedia: On 22 July 2019, Chandrayaan-2 was finally launched on LVM3 putting an end to several roadblocks that hit the mission during the decade. [35] After orbit-raising maneuvers and finally the trans lunar injection, Chandrayaan-2 attained the lunar Orbit on 20 August.",
+          "source": "ddg: https://en.wikipedia.org/wiki/Chandrayaan_programme",
+          "score": 1.2060314681794908
+        },
+        {
+          "text": "Chandrayaan-2 - Wikipedia: Chandrayaan-2 ... Chandrayaan-2 (pronunciation ⓘ; from Sanskrit: Chandra, \"Moon\" and yāna, \"craft, vehicle\") is the second lunar exploration mission developed by ISRO after Chandrayaan-1. It consists of a lunar orbiter, the Vikram lunar lander, and the Pragyan rover, all of which were developed in India.",
+          "source": "ddg: https://en.wikipedia.org/wiki/Chandrayaan-2",
+          "score": 0.9289927615059747
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Contradicted",
+          "confidence": 0.9975494742393494,
+          "raw_scores": {
+            "p_entailment": 0.00037327848258428276,
+            "p_contradiction": 0.9975494742393494,
+            "p_neutral": 0.0020772074349224567,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI cross-encoder found contradicting evidence in snippet 0 with probability 1.00.",
+          "error": false
+        }
+      },
+      "final_verdict": "Contradicted",
+      "hallucination_score": 0.9987747371196747,
+      "explanation": "Consensus hallucination score: 1.00 (Contradicted). Detector breakdown: [nli: Contradicted (conf=1.00) - NLI cross-encoder found contradicting evidence in snippet 0 with probability 1.00.]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_1",
+        "text": "22 July 2019: Chandrayaan-2 launched from Sriharikota, India.",
+        "start_char": 121,
+        "end_char": 188,
+        "decontextualized_text": "Chandrayaan-2 22 July 2019: Chandrayaan-2 launched from Sriharikota, India."
+      },
+      "evidence": [],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.0,
+          "raw_scores": {},
+          "explanation": "No evidence provided to verify this claim.",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "No detector could judge this claim (all abstained or encountered errors)."
+    },
+    {
+      "claim": {
+        "claim_id": "claim_2",
+        "text": "20 August 2019: Successfully entered lunar orbit.",
+        "start_char": 189,
+        "end_char": 244,
+        "decontextualized_text": "Chandrayaan-2 20 August 2019: Successfully entered lunar orbit."
+      },
+      "evidence": [],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.0,
+          "raw_scores": {},
+          "explanation": "No evidence provided to verify this claim.",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "No detector could judge this claim (all abstained or encountered errors)."
+    },
+    {
+      "claim": {
+        "claim_id": "claim_3",
+        "text": "2 September 2019: Vikram lander separated from the orbiter.",
+        "start_char": 245,
+        "end_char": 310,
+        "decontextualized_text": "Chandrayaan-2 2 September 2019: Vikram lander separated from the orbiter."
+      },
+      "evidence": [],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.0,
+          "raw_scores": {},
+          "explanation": "No evidence provided to verify this claim.",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "No detector could judge this claim (all abstained or encountered errors)."
+    },
+    {
+      "claim": {
+        "claim_id": "claim_4",
+        "text": "6–7 September 2019: Vikram lander attempted a soft landing near the Moon's south pole but lost communication during the final descent.",
+        "start_char": 311,
+        "end_char": 451,
+        "decontextualized_text": "6–7 September 2019: Vikram lander attempted a soft landing near the Moon's south pole but lost communication during the final descent."
+      },
+      "evidence": [],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.0,
+          "raw_scores": {},
+          "explanation": "No evidence provided to verify this claim.",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "No detector could judge this claim (all abstained or encountered errors)."
+    },
+    {
+      "claim": {
+        "claim_id": "claim_5",
+        "text": "8 September 2019: ISRO confirmed that the lander had hard-landed.",
+        "start_char": 452,
+        "end_char": 523,
+        "decontextualized_text": "Chandrayaan-2 8 September 2019: ISRO confirmed that the lander had hard-landed."
+      },
+      "evidence": [
+        {
+          "text": "CHANDRAYAN_2 - Indian Space Research Organisation (ISRO): On August 20, 2019, Chandrayaan-2 was successfully inserted into lunar orbit. While orbiting the moon in a 100 km lunar polar orbit, on September 02, 2019, Vikram Lander was separated from the Orbiter in preparation for landing.",
+          "source": "ddg: https://www.isro.gov.in/ISRO_EN/Launcher.html",
+          "score": 1.477350640296936
+        },
+        {
+          "text": "Chandrayaan2 - Indian Space Research Organisation (ISRO): Sep 28, 2022 · On August 20, 2019, Chandrayaan-2 was successfully inserted into lunar orbit. While orbiting the moon in a 100 km lunar polar orbit, on September 02, 2019, Vikram Lander was separated from the Orbiter in preparation for landing.",
+          "source": "ddg: https://www.isro.gov.in/Chandrayaan_2.html",
+          "score": 1.4588966846466065
+        },
+        {
+          "text": "Chandrayaan-2 - Wikipedia: Chandrayaan-2 ... Chandrayaan-2 (pronunciation ⓘ; from Sanskrit: Chandra, \"Moon\" and yāna, \"craft, vehicle\") is the second lunar exploration mission developed by ISRO after Chandrayaan-1. It consists of a lunar orbiter, the Vikram lunar lander, and the Pragyan rover, all of which were developed in India.",
+          "source": "ddg: https://en.wikipedia.org/wiki/Chandrayaan-2",
+          "score": 0.9447613000869751
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Contradicted",
+          "confidence": 0.981465220451355,
+          "raw_scores": {
+            "p_entailment": 0.002455872716382146,
+            "p_contradiction": 0.981465220451355,
+            "p_neutral": 0.01607891358435154,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI cross-encoder found contradicting evidence in snippet 0 with probability 0.98.",
+          "error": false
+        }
+      },
+      "final_verdict": "Contradicted",
+      "hallucination_score": 0.9907326102256775,
+      "explanation": "Consensus hallucination score: 0.99 (Contradicted). Detector breakdown: [nli: Contradicted (conf=0.98) - NLI cross-encoder found contradicting evidence in snippet 0 with probability 0.98.]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_6",
+        "text": "Important: Although the Vikram lander could not complete its soft landing, the Chandrayaan-2 orbiter successfully entered lunar orbit and continued its scientific mission.",
+        "start_char": 527,
+        "end_char": 702,
+        "decontextualized_text": "Chandrayaan-2 important: Although the Vikram lander could not complete its soft landing, the Chandrayaan-2 orbiter successfully entered lunar orbit and continued its scientific mission."
+      },
+      "evidence": [
+        {
+          "text": "Chandrayaan2 - Indian Space Research Organisation (ISRO): Sep 28, 2022 · On August 20, 2019, Chandrayaan-2 was successfully inserted into lunar orbit. While orbiting the moon in a 100 km lunar polar orbit, on September 02, 2019, Vikram Lander was separated from the Orbiter in preparation for landing.",
+          "source": "ddg: https://www.isro.gov.in/Chandrayaan_2.html",
+          "score": 1.4388487736384072
+        },
+        {
+          "text": "Chandrayaan-2 - Wikipedia: Chandrayaan-2 (pronunciation ⓘ; from Sanskrit: Chandra, \"Moon\" and yāna, \"craft, vehicle\") is the second lunar exploration mission developed by ISRO after Chandrayaan-1. It consists of a lunar orbiter, the Vikram lunar lander, and the Pragyan rover, all of which were developed in India. The main scientific objective is to map and study the variations in lunar surface composition, as well as ...",
+          "source": "ddg: https://en.wikipedia.org/wiki/Chandrayaan-2",
+          "score": 1.41609517733256
+        },
+        {
+          "text": "Chandrayaan-2 - Indian Space Research Organisation (ISRO): The Chandrayaan-2 mission was successfully launched on 22nd July 2019 at 14:43 hrs by GSLV MkIII-M1 from Satish Dhawan Space Centre (SDSC), Sriharikota. After a series of Earth bound manoeuvres, the spacecraft entered into Lunar Transfer Trajectory (LTT) on August 14th. Lunar Orbit Insertion (LOI) manoeuvre was performed on August 20th, thereby Chandrayaan-2 was successfully inserted into the ...",
+          "source": "ddg: https://www.isro.gov.in/ISRO_EN/Chandrayaan2_science.html",
+          "score": 1.0372575720151265
+        }
+      ],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.9949563816189766,
+          "raw_scores": {
+            "p_entailment": 0.005043618381023407,
+            "p_contradiction": 0.0017663000617176294,
+            "p_neutral": 0.9931901097297668,
+            "deciding_snippet_index": 0
+          },
+          "explanation": "NLI evidence is inconclusive (snippet 0: entailment=0.01, contradiction=0.00, neutral=0.99).",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "Consensus hallucination score: 0.50 (Unverifiable). Detector breakdown: [nli: Unverifiable (conf=0.99) - NLI evidence is inconclusive (snippet 0: entailment=0.01, contradiction=0.00, neutral=0.99).]"
+    },
+    {
+      "claim": {
+        "claim_id": "claim_7",
+        "text": "Would you also like the timeline of Chandrayaan-1 and Chandrayaan-3 for comparison?",
+        "start_char": 704,
+        "end_char": 787,
+        "decontextualized_text": "Would you also like the timeline of Chandrayaan-1 and Chandrayaan-3 for comparison?"
+      },
+      "evidence": [],
+      "detector_results": {
+        "nli": {
+          "detector_name": "nli",
+          "verdict": "Unverifiable",
+          "confidence": 0.0,
+          "raw_scores": {},
+          "explanation": "No evidence provided to verify this claim.",
+          "error": false
+        }
+      },
+      "final_verdict": "Unverifiable",
+      "hallucination_score": 0.5,
+      "explanation": "No detector could judge this claim (all abstained or encountered errors)."
+    }
+  ],
+  "overall_score": 0.623688418418169,
+  "hallucinated_spans": [
+    [
+      0,
+      96
+    ],
+    [
+      452,
+      523
+    ]
+  ],
+  "supported_spans": [],
+  "unverifiable_spans": [
+    [
+      121,
+      188
+    ],
+    [
+      189,
+      244
+    ],
+    [
+      245,
+      310
+    ],
+    [
+      311,
+      451
+    ],
+    [
+      527,
+      702
+    ],
+    [
+      704,
+      787
+    ]
+  ],
+  "metadata": {
+    "detectors_used": [
+      "nli"
+    ],
+    "retrieval_mode": "web",
+    "context_provided": false,
+    "context_zero_evidence": false,
+    "error_counts": {
+      "nli": 0
+    },
+    "claim_count": 8,
+    "elapsed_times": {
+      "extraction": 0.009068600003956817,
+      "retrieval": 41.771667900000466,
+      "verification": 1.9645865999918897,
+      "total": 43.745350700002746
+    },
+    "extraction_fallback": false,
+    "extraction_fallback_error": null,
+    "any_detector_error": false,
+    "alternative_scores": {
+      "mean": 0.623688418418169,
+      "max": 0.9987747371196747,
+      "noisy_or": 0.9999998225783018
+    },
+    "warnings": []
+  }
+}

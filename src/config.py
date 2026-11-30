@@ -65,6 +65,7 @@ class NLIDetectorConfig(BaseModel):
     thresholds: NLIThresholds = Field(default_factory=NLIThresholds)
     relevance_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     web_relevance_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
+    min_contradiction_similarity: float = Field(default=0.60, ge=0.0, le=1.0)
 
 
 class LLMJudgeConfig(BaseModel):

@@ -49,6 +49,8 @@ class Evidence(BaseModel):
     source: str = Field(description="Identifier or URL of the context source")
     # Allowed to be negative for negative cosine similarities
     score: float = Field(default=1.0, description="Retrieval similarity score")
+    section: Optional[str] = Field(default=None, description="Article section of the snippet")
+    url: Optional[str] = Field(default=None, description="Direct URL of the evidence")
 
 
 class DetectorResult(BaseModel):

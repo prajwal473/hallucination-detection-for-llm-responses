@@ -37,6 +37,7 @@ class NLIDetector(BaseDetector):
         tokenizer: Optional[Any] = None,
         relevance_threshold: Optional[float] = None,
         web_relevance_threshold: float = 0.8,
+        min_contradiction_similarity: float = 0.60,
     ) -> None:
         super().__init__(
             name="nli",
@@ -53,6 +54,7 @@ class NLIDetector(BaseDetector):
         self.id2label = id2label
         self.relevance_threshold = relevance_threshold
         self.web_relevance_threshold = web_relevance_threshold
+        self.min_contradiction_similarity = min_contradiction_similarity
         self._tokenizer = tokenizer
 
         self._model = None
@@ -191,18 +193,20 @@ class NLIDetector(BaseDetector):
                 error=False,
             )
 
-        # 1. Filter snippets by relevance threshold (default 0.8 for web retrieval)
+        # 1. Filter snippets by relevance threshold (for legacy chunk retrieval; sentence-level fact checking evaluates all top candidate sentences)
+        is_sentence_level = any(getattr(ev, "section", None) is not None for ev in evidence)
         relevant_evidence_with_indices: List[Tuple[int, Evidence]] = []
         for orig_idx, ev in enumerate(evidence):
-            threshold = self.relevance_threshold
-            if threshold is None:
-                source_lower = getattr(ev, "source", "").lower()
-                is_web = any(source_lower.startswith(prefix) for prefix in ("wikipedia", "ddg", "web", "custom_search"))
-                threshold = self.web_relevance_threshold if is_web else 0.0
+            if not is_sentence_level:
+                threshold = self.relevance_threshold
+                if threshold is None:
+                    source_lower = getattr(ev, "source", "").lower()
+                    is_web = any(source_lower.startswith(prefix) for prefix in ("wikipedia", "ddg", "web", "custom_search"))
+                    threshold = self.web_relevance_threshold if is_web else 0.0
 
-            ev_score = getattr(ev, "score", 0.0)
-            if threshold > 0.0 and ev_score is not None and ev_score < threshold:
-                continue
+                ev_score = getattr(ev, "score", 0.0)
+                if threshold > 0.0 and ev_score is not None and ev_score < threshold:
+                    continue
             relevant_evidence_with_indices.append((orig_idx, ev))
 
         if not relevant_evidence_with_indices:
@@ -238,16 +242,20 @@ class NLIDetector(BaseDetector):
             p_ent = float(probs[i, ent_idx])
             p_con = float(probs[i, con_idx])
             p_neu = float(probs[i, neu_idx])
+            ev_url = getattr(ev, "url", None) or getattr(ev, "source", None) or ""
             snippet_evals.append({
                 "orig_idx": orig_idx,
                 "p_ent": p_ent,
                 "p_con": p_con,
                 "p_neu": p_neu,
                 "score": getattr(ev, "score", 0.0),
+                "text": ev.text,
+                "url": ev_url,
+                "section": getattr(ev, "section", None),
             })
 
         # 3. Decision rule:
-        # Supported if any relevant pair has entailment >= threshold and it is not outweighed by a relevant pair's contradiction on the same snippet
+        # Supported if any top sentence entails
         supporting = [
             s for s in snippet_evals
             if s["p_ent"] >= self.thresholds.entailment and s["p_ent"] > s["p_con"]
@@ -259,52 +267,72 @@ class NLIDetector(BaseDetector):
             verdict = ClaimVerdict.SUPPORTED
             confidence = best_sup["p_ent"]
             deciding_idx = best_sup["orig_idx"]
+            deciding_sentence = best_sup["text"]
+            deciding_url = best_sup["url"]
+            deciding_section = best_sup["section"]
             raw_scores = {
                 "p_entailment": best_sup["p_ent"],
                 "p_contradiction": best_sup["p_con"],
                 "p_neutral": best_sup["p_neu"],
                 "deciding_snippet_index": deciding_idx,
+                "deciding_sentence": deciding_sentence,
+                "deciding_url": deciding_url,
+                "deciding_section": deciding_section,
             }
-            explanation = (
-                f"NLI cross-encoder found supporting evidence in snippet {deciding_idx} "
-                f"with probability {best_sup['p_ent']:.2f}."
-            )
+            if deciding_url:
+                explanation = f"Supported by Wikipedia snippet {deciding_idx}: \"{deciding_sentence}\" ({deciding_url})"
+            else:
+                explanation = f"Supported by evidence snippet {deciding_idx}: \"{deciding_sentence}\""
         else:
-            # Contradicted only if the best-ranked relevant snippet contradicts and no relevant snippet entails
+            # Contradicted only if the most similar sentence (similarity above dev threshold) contradicts and none entails
             any_entailing = any(s["p_ent"] >= self.thresholds.entailment for s in snippet_evals)
             best_ranked = snippet_evals[0]
+            sim_score = best_ranked["score"]
+
             if (
                 not any_entailing
+                and sim_score >= self.min_contradiction_similarity
                 and best_ranked["p_con"] >= self.thresholds.contradiction
                 and best_ranked["p_con"] > best_ranked["p_ent"]
             ):
                 verdict = ClaimVerdict.CONTRADICTED
                 confidence = best_ranked["p_con"]
                 deciding_idx = best_ranked["orig_idx"]
+                deciding_sentence = best_ranked["text"]
+                deciding_url = best_ranked["url"]
+                deciding_section = best_ranked["section"]
                 raw_scores = {
                     "p_entailment": best_ranked["p_ent"],
                     "p_contradiction": best_ranked["p_con"],
                     "p_neutral": best_ranked["p_neu"],
                     "deciding_snippet_index": deciding_idx,
+                    "deciding_sentence": deciding_sentence,
+                    "deciding_url": deciding_url,
+                    "deciding_section": deciding_section,
                 }
-                explanation = (
-                    f"NLI cross-encoder found contradicting evidence in snippet {deciding_idx} "
-                    f"with probability {best_ranked['p_con']:.2f}."
-                )
+                if deciding_url:
+                    explanation = f"Contradicted by Wikipedia snippet {deciding_idx}: \"{deciding_sentence}\" ({deciding_url})"
+                else:
+                    explanation = f"Contradicted by evidence snippet {deciding_idx}: \"{deciding_sentence}\""
             else:
                 verdict = ClaimVerdict.UNVERIFIABLE
                 rep = snippet_evals[0]
                 confidence = max(0.0, 1.0 - max(rep["p_ent"], rep["p_con"]))
+                deciding_sentence = rep["text"]
+                deciding_url = rep["url"]
                 raw_scores = {
                     "p_entailment": rep["p_ent"],
                     "p_contradiction": rep["p_con"],
                     "p_neutral": rep["p_neu"],
                     "deciding_snippet_index": rep["orig_idx"],
+                    "deciding_sentence": deciding_sentence,
+                    "deciding_url": deciding_url,
+                    "deciding_section": rep["section"],
                 }
-                explanation = (
-                    f"NLI evidence is inconclusive (snippet {rep['orig_idx']}: "
-                    f"entailment={rep['p_ent']:.2f}, contradiction={rep['p_con']:.2f}, neutral={rep['p_neu']:.2f})."
-                )
+                if deciding_url:
+                    explanation = f"Inconclusive Wikipedia evidence (e.g. \"{deciding_sentence}\" ({deciding_url})). Unverifiable = no evidence found, not false."
+                else:
+                    explanation = f"Inconclusive evidence (e.g. \"{deciding_sentence}\"). Unverifiable = no evidence found, not false."
 
         return DetectorResult(
             detector_name=self.name,

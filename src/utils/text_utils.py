@@ -125,17 +125,22 @@ def extract_main_subject(question: str = "", response: str = "") -> Optional[str
     # 2. Fallback to question
     if question and question.strip():
         q_clean = strip_markdown(question).strip()
-        # Look for proper noun in question excluding wh-question words
+        # Look for proper noun phrases in question excluding wh-question words
         q_tokens = re.findall(r"\b[A-Za-z0-9_\-]+\b", q_clean)
         q_cand = [
             tok for tok in q_tokens
             if tok.lower() not in COMMON_STOPWORDS and tok.lower() not in {
                 "when", "where", "who", "whom", "what", "which", "how", "did", "happened", "happen",
-                "launch", "launched", "tell", "about"
+                "happenned", "launch", "launched", "tell", "about", "is", "was", "are", "were"
             }
         ]
         if q_cand:
-            return q_cand[0]
+            # Join tokens (e.g. "chandrarayana 2" or "Arthur C Clarke")
+            return " ".join(q_cand)
+        # Fall back to cleaned question text
+        clean_q = re.sub(r"[?!.,;:]", "", q_clean).strip()
+        if clean_q:
+            return clean_q
 
     return None
 
@@ -204,6 +209,71 @@ def is_heading(text: str) -> bool:
         return True
 
     return False
+
+
+def is_non_claim(text: str) -> bool:
+    """Determine if text represents a non-claim (question, offer, conversational pleasantry)."""
+    if not text or not text.strip():
+        return True
+    clean = text.strip()
+    # 1. Any question ending with ?
+    if clean.endswith("?"):
+        return True
+    # 2. Conversational offers, pleasantries, follow-ups
+    non_claim_pattern = re.compile(
+        r"^(?:"
+        r"would you|do you (?:want|need|have|wish)|could you|can (?:i|you)|should (?:i|we)|"
+        r"feel free to|let me know if|please let me know|hope this helps|i hope this helps|"
+        r"thank you|thanks|you're welcome|happy to help|glad to help|my pleasure|"
+        r"if you (?:have|need|want)|if you'd like|"
+        r"here is|here are|below is|the following is"
+        r")\b",
+        re.IGNORECASE,
+    )
+    if non_claim_pattern.search(clean):
+        return True
+    return False
+
+
+DATE_BULLET_PATTERN = re.compile(
+    r"^(?:On\s+)?("
+    r"(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4})"
+    r"|(?:\d{1,2}[–\-]\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4})"
+    r"|(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?,?\s*\d{4})"
+    r"|(?:\d{4})"
+    r"):\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def rewrite_date_bullet(text: str) -> Tuple[str, bool]:
+    """Rewrite date bullet '22 July 2019: X' as 'On 22 July 2019, X'."""
+    m = DATE_BULLET_PATTERN.match(text.strip())
+    if m:
+        date_str = m.group(1).strip()
+        rest = m.group(2).strip()
+        return (f"On {date_str}, {rest}", True)
+    return (text, False)
+
+
+CALLOUT_PREFIX_PATTERN = re.compile(
+    r"^(?:Important|Note|Notice|Warning|Caution|Disclaimer|Tip|FYI):\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def strip_callout_marker(text: str) -> str:
+    """Strip attention callout markers ('Important:', 'Note:', etc.) from text."""
+    m = CALLOUT_PREFIX_PATTERN.match(text.strip())
+    if m:
+        return m.group(1).strip()
+    return text.strip()
+
+
+def is_callout_label(label: str) -> bool:
+    """Check if label is a callout heading rather than an entity attribute."""
+    return bool(re.match(r"^(?:Important|Note|Notice|Warning|Caution|Disclaimer|Tip|FYI)$", label.strip(), re.IGNORECASE))
+
 
 
 

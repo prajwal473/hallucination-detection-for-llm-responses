@@ -9,8 +9,12 @@ from src.models import Claim
 from src.utils.text_utils import (
     clean_claim_text,
     extract_main_subject,
+    is_callout_label,
     is_heading,
+    is_non_claim,
+    rewrite_date_bullet,
     split_into_sentences,
+    strip_callout_marker,
 )
 
 
@@ -75,26 +79,54 @@ class RuleClaimExtractor(BaseClaimExtractor):
                     sentences = [(chunk_text, 0, len(chunk_text))]
 
                 for sent_text, s_start, s_end in sentences:
-                    if is_heading(sent_text):
+                    if is_heading(sent_text) or is_non_claim(sent_text):
                         continue
 
                     # Strip markdown (**, __, `, #, links) and bullets/emojis from claim text
                     cleaned_claim_text = clean_claim_text(sent_text)
-                    if not cleaned_claim_text or is_heading(cleaned_claim_text):
+                    if not cleaned_claim_text or is_heading(cleaned_claim_text) or is_non_claim(cleaned_claim_text):
                         continue
 
                     # Exact character span in the original response text (preserving full markdown / bullet span)
                     abs_sent_start = abs_chunk_start + s_start
                     abs_sent_end = abs_chunk_start + s_end
 
-                    # Decontextualize "Label: value" bullets: "<subject> <label>: <value>"
+                    # 1. Attention callout markers: e.g. "Important: Although the Vikram lander..."
+                    # Do not treat "Important:" as a label. Strip it so the assertion stands on its own.
+                    cleaned_claim_text = strip_callout_marker(cleaned_claim_text)
+
+                    # 2. Date bullet rewrite: rewrite "22 July 2019: X" as "On 22 July 2019, X"
+                    rewritten_date, is_date = rewrite_date_bullet(cleaned_claim_text)
                     decontextualized = cleaned_claim_text
-                    label_match = re.match(r"^([A-Za-z0-9\s\(\)\-]{1,50}):\s*(.+)$", cleaned_claim_text)
-                    if label_match and subject:
-                        label = label_match.group(1).strip()
-                        val = label_match.group(2).strip()
-                        label_cased = label.lower() if len(label.split()) == 1 else label
-                        decontextualized = f"{subject} {label_cased}: {val}"
+
+                    if is_date:
+                        # If date rewritten, avoid repeated subject
+                        if subject and subject.lower() not in rewritten_date.lower():
+                            m_date = re.match(r"^(On\s+[^,]+,\s*)(.+)$", rewritten_date, re.IGNORECASE)
+                            if m_date:
+                                prefix = m_date.group(1)
+                                rest = m_date.group(2)
+                                if re.match(r"^(?:successfully|entered|reached|orbited|attempted|completed|began|started|ended)\b", rest, re.IGNORECASE):
+                                    rest_cased = rest[0].lower() + rest[1:] if len(rest) > 1 and rest[0].isupper() and rest[1].islower() else rest
+                                    decontextualized = f"{prefix}{subject} {rest_cased}"
+                                else:
+                                    decontextualized = rewritten_date
+                            else:
+                                decontextualized = rewritten_date
+                        else:
+                            decontextualized = rewritten_date
+                    else:
+                        # 3. General "Label: value" bullet
+                        label_match = re.match(r"^([A-Za-z0-9\s\(\)\-]{1,50}):\s*(.+)$", cleaned_claim_text)
+                        if label_match and not is_callout_label(label_match.group(1)):
+                            label = label_match.group(1).strip()
+                            val = label_match.group(2).strip()
+                            # Avoid repeated subject: if val already contains subject, do NOT prepend subject again!
+                            if subject and subject.lower() in val.lower():
+                                decontextualized = val
+                            elif subject:
+                                label_cased = label.lower() if len(label.split()) == 1 else label
+                                decontextualized = f"{subject} {label_cased}: {val}"
 
                     raw_claims.append(
                         Claim(

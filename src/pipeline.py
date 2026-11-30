@@ -208,6 +208,13 @@ class HallucinationDetector:
             warnings.append(f"Retriever initialization failed; falling back to NullRetriever ({str(e)})")
             retriever = NullRetriever()
 
+        # Prepare response-level Wikipedia cache and embeddings if retriever supports it
+        if hasattr(retriever, "prepare_response"):
+            try:
+                retriever.prepare_response(question=question, response=response)
+            except Exception as e:
+                logger.warning("Retriever prepare_response failed: %s", e)
+
         claim_evidence: Dict[str, List[Evidence]] = {}
         for claim in claims:
             try:

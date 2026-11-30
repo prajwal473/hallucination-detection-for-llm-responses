@@ -369,7 +369,18 @@ def main():
                 with st.expander(exp_title):
                     if cv.claim.decontextualized_text and cv.claim.decontextualized_text != cv.claim.text:
                         st.caption(f"**Verified as**: *{escape_markdown_text(cv.claim.decontextualized_text)}*")
+                    if cv.final_verdict == ClaimVerdict.UNVERIFIABLE:
+                        st.info("ℹ️ Unverifiable = no evidence found, not false")
                     st.markdown(f"**Explanation**: {escape_markdown_text(cv.explanation)}")
+
+                    # Show deciding sentence and Wikipedia URL if available
+                    nli_res = cv.detector_results.get("nli")
+                    if nli_res and nli_res.raw_scores.get("deciding_sentence"):
+                        dec_sent = nli_res.raw_scores.get("deciding_sentence")
+                        dec_url = nli_res.raw_scores.get("deciding_url")
+                        st.markdown(f"**Deciding Sentence**: *\"{escape_markdown_text(dec_sent)}\"*")
+                        if dec_url:
+                            st.markdown(f"**Wikipedia Source**: [{escape_markdown_text(dec_url)}]({dec_url})")
 
                     col_left, col_right = st.columns([1, 1])
 

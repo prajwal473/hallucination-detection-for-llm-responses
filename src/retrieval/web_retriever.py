@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import re
 from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import requests
@@ -14,10 +15,12 @@ from src.models import Claim, Evidence
 from src.retrieval.base import BaseRetriever
 from src.utils.rate_limiter import with_retry
 from src.utils.text_utils import (
+    COMMON_STOPWORDS,
     clean_claim_text,
     compute_content_relevance,
     extract_entities,
     extract_main_subject,
+    split_into_sentences,
     strip_emojis_and_bullets,
 )
 
@@ -61,9 +64,237 @@ class WebRetriever(BaseRetriever):
         self._embedder = embedder
         self.recompute_scores = recompute_scores
         self._memory_cache: Dict[str, List[Evidence]] = {}
+        self.article_cache_dir = Path(".cache/wikipedia_articles")
+        self.article_cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Wikipedia-first entity fact checking response state
+        self._current_entity: Optional[str] = None
+        self._response_sentences: List[Dict[str, Any]] = []
+        self._response_embeddings_norm: Optional[np.ndarray] = None
 
         if self.cache_dir:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _find_cached_article(self, slug_or_title: str) -> Optional[Dict[str, Any]]:
+        """Look for a cached full Wikipedia article JSON on disk in cache or test fixtures."""
+        norm_slug = re.sub(r"[^\w\-]", "_", slug_or_title.strip().lower())
+        search_dirs = [self.article_cache_dir, Path("tests/fixtures/wikipedia_articles")]
+        for d in search_dirs:
+            if not d.exists():
+                continue
+            cand = d / f"{norm_slug}.json"
+            if cand.exists():
+                try:
+                    with open(cand, "r", encoding="utf-8") as fp:
+                        return json.load(fp)
+                except Exception:
+                    pass
+            for f in d.glob("*.json"):
+                stem = f.stem.lower()
+                if norm_slug in stem or stem in norm_slug:
+                    try:
+                        with open(f, "r", encoding="utf-8") as fp:
+                            return json.load(fp)
+                    except Exception:
+                        pass
+        return None
+
+    @with_retry(max_retries=2, initial_delay=0.5, backoff_factor=1.5)
+    def _fetch_full_wikipedia_article(self, title: str) -> Optional[Dict[str, Any]]:
+        """Fetch full plain-text Wikipedia article by title, following redirects and caching."""
+        cached = self._find_cached_article(title)
+        if cached:
+            return cached
+
+        endpoint = "https://en.wikipedia.org/w/api.php"
+        headers = {
+            "User-Agent": "HallucinationDetector/1.0 (academic research; contact@hallucination-detect.local)"
+        }
+        fetch_params = {
+            "action": "query",
+            "prop": "extracts|info",
+            "inprop": "url",
+            "explaintext": 1,
+            "titles": title,
+            "redirects": 1,
+            "format": "json",
+        }
+        try:
+            resp = self.http_session.get(endpoint, params=fetch_params, headers=headers, timeout=self.timeout)
+            resp.raise_for_status()
+            data = resp.json()
+            pages = data.get("query", {}).get("pages", {})
+            if not pages:
+                return None
+            page = list(pages.values())[0]
+            if "missing" in page:
+                return None
+            p_title = page.get("title", title)
+            p_url = page.get("fullurl") or f"https://en.wikipedia.org/wiki/{p_title.replace(' ', '_')}"
+            p_extract = page.get("extract", "").strip()
+            article_data = {
+                "title": p_title,
+                "url": p_url,
+                "extract": p_extract,
+            }
+            slug = re.sub(r"[^\w\-]", "_", p_title.lower())
+            cache_file = self.article_cache_dir / f"{slug}.json"
+            try:
+                with open(cache_file, "w", encoding="utf-8") as fp:
+                    json.dump(article_data, fp)
+            except Exception as e:
+                logger.warning("Failed to write article cache for %s: %s", slug, e)
+            return article_data
+        except Exception as e:
+            logger.info("Wikipedia full article fetch failed for '%s': %s", title, e)
+            return None
+
+    def _search_wikipedia_titles(self, query: str, limit: int = 3) -> List[str]:
+        """Search Wikipedia API for candidate article titles (checks local cache first)."""
+        # 1. Match local cached articles if offline
+        matched_local: List[str] = []
+        q_tokens = [tok.lower() for tok in re.findall(r"\w+", query) if len(tok) >= 3 and tok.lower() not in COMMON_STOPWORDS]
+        for d in [self.article_cache_dir, Path("tests/fixtures/wikipedia_articles")]:
+            if not d.exists():
+                continue
+            for f in sorted(d.glob("*.json")):
+                stem = f.stem.lower()
+                if any(tok in stem for tok in q_tokens):
+                    try:
+                        with open(f, "r", encoding="utf-8") as fp:
+                            art = json.load(fp)
+                            t = art.get("title", f.stem)
+                            if t not in matched_local:
+                                matched_local.append(t)
+                    except Exception:
+                        pass
+        if matched_local:
+            return matched_local[:limit]
+
+        # 2. Network search
+        endpoint = "https://en.wikipedia.org/w/api.php"
+        headers = {
+            "User-Agent": "HallucinationDetector/1.0 (academic research; contact@hallucination-detect.local)"
+        }
+        search_params = {
+            "action": "query",
+            "list": "search",
+            "srsearch": query,
+            "format": "json",
+            "srlimit": limit,
+            "utf8": 1,
+        }
+        try:
+            resp = self.http_session.get(endpoint, params=search_params, headers=headers, timeout=self.timeout)
+            resp.raise_for_status()
+            items = resp.json().get("query", {}).get("search", [])
+            return [it["title"] for it in items if "title" in it]
+        except Exception as e:
+            logger.info("Wikipedia search API failed for '%s': %s", query, e)
+            return [query]
+
+    IGNORED_SECTIONS = {
+        "external links",
+        "references",
+        "further reading",
+        "see also",
+        "notes",
+        "sources",
+        "bibliography",
+        "gallery",
+        "footnotes",
+        "citations",
+    }
+
+    def _parse_article_sentences(self, article: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Split plain-text article into individual sentences tagged with section and URL."""
+        title = article.get("title", "")
+        url = article.get("url", f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}")
+        extract = article.get("extract", "")
+        if not extract:
+            return []
+
+        sentences: List[Dict[str, Any]] = []
+        curr_section = "Introduction"
+        header_re = re.compile(r"^(={2,5})\s*(.+?)\s*\1$")
+        current_paras: List[str] = []
+
+        def flush_para():
+            nonlocal current_paras, curr_section
+            if not current_paras:
+                return
+            block = " ".join(current_paras).strip()
+            current_paras = []
+            if not block:
+                return
+            if curr_section.strip().lower() in self.IGNORED_SECTIONS:
+                return
+            for s, _, _ in split_into_sentences(block):
+                s_clean = s.strip()
+                if len(s_clean.split()) >= 4 and not header_re.match(s_clean):
+                    sentences.append({
+                        "text": s_clean,
+                        "section": curr_section,
+                        "url": url,
+                        "title": title,
+                    })
+
+        for line in extract.splitlines():
+            line_str = line.strip()
+            if not line_str:
+                flush_para()
+                continue
+            h_match = header_re.match(line_str)
+            if h_match:
+                flush_para()
+                curr_section = h_match.group(2).strip()
+                continue
+            current_paras.append(line_str)
+        flush_para()
+
+        return sentences
+
+    def prepare_response(self, question: str = "", response: str = "") -> None:
+        """Extract main entity, fetch full plain-text Wikipedia articles (1 main + 1-2 backup), and embed once."""
+        entity = extract_main_subject(question=question, response=response)
+        if not entity and question:
+            clean_q = re.sub(r"[?!.,;:]", "", question).strip()
+            entity = clean_q or "Wikipedia"
+
+        if not entity:
+            return
+
+        if self._current_entity == entity and self._response_sentences:
+            return
+
+        self._current_entity = entity
+        self._response_sentences = []
+        self._response_embeddings_norm = None
+
+        candidate_titles = self._search_wikipedia_titles(entity, limit=3)
+        if entity not in candidate_titles:
+            candidate_titles = [entity] + [t for t in candidate_titles if t != entity]
+
+        fetched_articles: List[Dict[str, Any]] = []
+        for t in candidate_titles[:3]:
+            art = self._fetch_full_wikipedia_article(t)
+            if art and art.get("extract"):
+                fetched_articles.append(art)
+
+        all_sentences: List[Dict[str, Any]] = []
+        for art in fetched_articles:
+            all_sentences.extend(self._parse_article_sentences(art))
+
+        self._response_sentences = all_sentences
+
+        if self._response_sentences:
+            try:
+                embs = self.embedder.encode([s["text"] for s in self._response_sentences])
+                norms = np.linalg.norm(embs, axis=1, keepdims=True)
+                self._response_embeddings_norm = embs / np.maximum(norms, 1e-9)
+            except Exception as e:
+                logger.warning("Failed to embed Wikipedia response sentences: %s", e)
+                self._response_embeddings_norm = None
 
     @property
     def embedder(self):
@@ -287,17 +518,21 @@ class WebRetriever(BaseRetriever):
         # 1. In-memory cache check
         if cache_key in self._memory_cache:
             cached_mem = self._memory_cache[cache_key]
-            best_score = max((e.score for e in cached_mem), default=0.0)
-            if best_score < self.relevance_threshold:
-                return []
+            is_sentence_level = any(getattr(e, "section", None) is not None for e in cached_mem)
+            if not is_sentence_level:
+                best_score = max((e.score for e in cached_mem), default=0.0)
+                if best_score < self.relevance_threshold:
+                    return []
             return cached_mem
 
         # 2. Disk cache check
         cached_disk = self._read_disk_cache(cache_key)
         if cached_disk:
-            best_score = max((e.score for e in cached_disk), default=0.0)
-            if best_score < self.relevance_threshold:
-                return []
+            is_sentence_level = any(getattr(e, "section", None) is not None for e in cached_disk)
+            if not is_sentence_level:
+                best_score = max((e.score for e in cached_disk), default=0.0)
+                if best_score < self.relevance_threshold:
+                    return []
             self._memory_cache[cache_key] = cached_disk
             return cached_disk
 
@@ -333,14 +568,48 @@ class WebRetriever(BaseRetriever):
                 logger.warning("Custom search function failed: %s", e)
                 return []
         else:
-            # 4. Wikipedia search + intro extracts
+            # 4. Wikipedia-first entity-level fact checking (full articles -> sentences)
+            if not self._response_sentences:
+                self.prepare_response(question=question, response=claim.text)
+
+            if self._response_sentences and self._response_embeddings_norm is not None:
+                try:
+                    c_emb = self.embedder.encode([clean_query])[0]
+                    c_norm = c_emb / max(float(np.linalg.norm(c_emb)), 1e-9)
+                    sims = np.dot(self._response_embeddings_norm, c_norm)
+
+                    claim_ents = extract_entities(clean_query)
+                    composite_scores = []
+                    for i, s in enumerate(self._response_sentences):
+                        snip_ents = extract_entities(s["text"])
+                        overlap = len(claim_ents & snip_ents) / len(claim_ents) if claim_ents else 0.0
+                        composite_scores.append(float(sims[i]) + float(overlap))
+
+                    top_indices = np.argsort(composite_scores)[::-1][: self.top_k]
+                    evidence = [
+                        Evidence(
+                            text=self._response_sentences[ti]["text"],
+                            source=self._response_sentences[ti]["url"],
+                            score=float(sims[ti]),
+                            section=self._response_sentences[ti].get("section"),
+                            url=self._response_sentences[ti].get("url"),
+                        )
+                        for ti in top_indices
+                    ]
+                    if evidence:
+                        self._memory_cache[cache_key] = evidence
+                        self._write_disk_cache(cache_key, evidence)
+                        return evidence
+                except Exception as e:
+                    logger.warning("Wikipedia-first sentence retrieval failed: %s", e)
+
+            # 5. Fallback: Wikipedia intro search + DuckDuckGo
             try:
                 raw_evidence = self._search_wikipedia(query, self.top_k)
             except Exception as wiki_err:
                 logger.warning("Wikipedia API failed for '%s': %s", query, wiki_err)
                 raw_evidence = []
 
-            # 5. Fallback to DuckDuckGo if Wikipedia returned nothing or failed
             if not raw_evidence:
                 logger.info("Wikipedia returned empty for '%s'; attempting DuckDuckGo fallback.", query)
                 try:

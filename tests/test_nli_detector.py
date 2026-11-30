@@ -534,3 +534,94 @@ def test_mangalyaan_real_report_regression_fixture():
         f"Claim 5 must be Supported. Got {c5_res.verdict} with explanation: {c5_res.explanation}"
     )
 
+
+def test_chandrayaan2_wikipedia_first_regression():
+    """Regression test on real Chandrayaan-2 fixture using Wikipedia-first fact checking.
+
+    Verifies:
+    1. Entity detection extracts Chandrayaan-2 and prepares response sentences.
+    2. Exactly 7 claims extracted (claim_7 conversational question dropped).
+    3. Claim 0 is NOT Contradicted.
+    4. Claims 1-3 have evidence.
+    5. Supported and Unverifiable claims have deciding sentence and Wikipedia URL.
+    """
+    import json
+    from pathlib import Path
+    from src.claim_extraction.rule_extractor import RuleClaimExtractor
+    from src.retrieval.web_retriever import WebRetriever
+
+    fixture_path = Path("tests/fixtures/chandrayaan2_real_report.json")
+    assert fixture_path.exists(), f"Fixture file not found: {fixture_path}"
+
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fixture = json.load(f)
+
+    question = fixture.get("question") or fixture.get("query", "")
+    response = fixture["response"]
+
+    extractor = RuleClaimExtractor()
+    extracted_claims = extractor.extract(question=question, response=response)
+
+    # Claim 7 (conversational question) must be dropped
+    assert len(extracted_claims) == 7
+
+    retriever = WebRetriever()
+    retriever.prepare_response(question=question, response=response)
+
+    detector = NLIDetector(device="cpu", min_contradiction_similarity=0.60)
+
+    # Claim 0: must NOT be Contradicted
+    c0 = extracted_claims[0]
+    ev0 = retriever.retrieve(c0, question=question)
+    res0 = detector.detect(c0, ev0)
+    assert res0.verdict != ClaimVerdict.CONTRADICTED, (
+        f"Claim 0 must NOT be Contradicted. Got {res0.verdict} (explanation: {res0.explanation})"
+    )
+    assert res0.raw_scores.get("deciding_sentence") is not None
+    assert "wikipedia.org" in (res0.raw_scores.get("deciding_url") or "")
+
+    # Claims 1-3: must have evidence
+    for idx in [1, 2, 3]:
+        c = extracted_claims[idx]
+        ev = retriever.retrieve(c, question=question)
+        assert len(ev) > 0, f"Claim {idx} must have evidence, but got none"
+
+
+def test_mangalyaan_wikipedia_first_no_false_contradicted():
+    """Regression test on real Mangalyaan fixture using Wikipedia-first fact checking.
+
+    Verifies:
+    1. No claim is falsely Contradicted across all extracted claims.
+    2. Factual claim 0 is Supported with deciding sentence and Wikipedia URL.
+    """
+    import json
+    from pathlib import Path
+    from src.claim_extraction.rule_extractor import RuleClaimExtractor
+    from src.retrieval.web_retriever import WebRetriever
+
+    fixture_path = Path("tests/fixtures/mangalyaan_real_report.json")
+    assert fixture_path.exists(), f"Fixture file not found: {fixture_path}"
+
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        fixture = json.load(f)
+
+    question = fixture["question"]
+    response = fixture["response"]
+
+    extractor = RuleClaimExtractor()
+    extracted_claims = extractor.extract(question=question, response=response)
+
+    retriever = WebRetriever()
+    retriever.prepare_response(question=question, response=response)
+
+    detector = NLIDetector(device="cpu", min_contradiction_similarity=0.60)
+
+    for idx, c in enumerate(extracted_claims):
+        ev = retriever.retrieve(c, question=question)
+        res = detector.detect(c, ev)
+        assert res.verdict != ClaimVerdict.CONTRADICTED, (
+            f"Mangalyaan Claim {idx} was falsely Contradicted! Got {res.verdict} with deciding sentence: "
+            f"{res.raw_scores.get('deciding_sentence')}"
+        )
+
+

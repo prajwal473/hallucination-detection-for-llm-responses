@@ -41,6 +41,7 @@ detectors:
     judge_without_evidence: false  # Return Unverifiable without running model if evidence is empty
     relevance_threshold: null      # Ignore snippets below this score (null uses web_relevance_threshold for web)
     web_relevance_threshold: 0.8   # Relevance cutoff for web retrieval snippets
+    min_contradiction_similarity: 0.60 # Minimum similarity required for a top sentence to decide a Contradicted verdict
     thresholds:
       entailment: 0.60             # Probability >= 0.60 -> Supported
       contradiction: 0.50          # Probability >= 0.50 -> Contradicted
